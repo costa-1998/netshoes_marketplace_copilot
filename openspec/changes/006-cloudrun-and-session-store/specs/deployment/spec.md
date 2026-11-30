@@ -1,0 +1,81 @@
+# Spec Delta
+
+## Purpose
+
+Define como o copiloto é empacotado e executado em contêiner: a porta em que
+escuta, o usuário com que roda, a disponibilidade do navegador headless exigido
+pela renderização de card e as garantias que o processo pode assumir sobre o
+ambiente em que é iniciado.
+
+## ADDED Requirements
+
+### Requirement: Imagem executável com renderização funcional
+
+A imagem do serviço SHALL conter tudo o que a renderização de card exige,
+inclusive o navegador headless e suas bibliotecas de sistema, de modo que a
+geração de card funcione na imagem publicada sem instalação adicional em tempo
+de execução.
+
+#### Scenario: Card gerado na imagem publicada
+
+- **WHEN** o serviço roda a partir da imagem publicada com renderização headless ativa
+- **THEN** a geração de card conclui
+- **AND** nenhuma dependência do navegador precisa ser instalada em tempo de execução
+
+#### Scenario: Navegador ausente não derruba a resposta
+
+- **WHEN** o navegador headless não pode ser iniciado
+- **THEN** a resposta textual é devolvida normalmente
+- **AND** a ausência do card é representada como ausência, não como erro
+
+### Requirement: Execução sem privilégio de root
+
+O processo do serviço SHALL rodar com usuário sem privilégio administrativo, e
+SHALL NOT depender de escrita em diretório de sistema para operar.
+
+#### Scenario: Processo sem root
+
+- **WHEN** o contêiner é iniciado
+- **THEN** o processo do serviço roda como usuário sem privilégio de root
+
+#### Scenario: Escrita em diretório temporário
+
+- **WHEN** a renderização precisa de diretório temporário
+- **THEN** a escrita ocorre em local gravável pelo usuário sem privilégio
+- **AND** a operação não falha por permissão
+
+### Requirement: Contrato de porta e de saúde do contêiner
+
+O serviço SHALL escutar na porta definida pela plataforma de execução, e SHALL
+responder ao endpoint de saúde de modo que a plataforma possa distinguir
+instância pronta de instância em inicialização.
+
+#### Scenario: Porta fornecida pela plataforma
+
+- **WHEN** a plataforma define a porta a ser usada
+- **THEN** o serviço escuta nessa porta
+
+#### Scenario: Instância pronta
+
+- **WHEN** o serviço conclui a inicialização
+- **THEN** o endpoint de saúde responde com sucesso
+- **AND** a plataforma pode encaminhar tráfego para a instância
+
+### Requirement: Configuração sensível fora da imagem
+
+Credenciais e identificadores de projeto SHALL NOT estar embutidos na imagem, e
+SHALL ser fornecidos pelo ambiente de execução. A ausência de uma credencial
+SHALL degradar a dependência correspondente no health check, e SHALL NOT
+impedir a inicialização do serviço.
+
+#### Scenario: Credencial fornecida pelo ambiente
+
+- **WHEN** o serviço é iniciado com a credencial vinda do ambiente de execução
+- **THEN** a dependência correspondente opera
+- **AND** nenhum valor de credencial está na imagem
+
+#### Scenario: Credencial ausente
+
+- **WHEN** o serviço é iniciado sem a credencial exigida por uma dependência selecionada
+- **THEN** o health check nomeia a dependência indisponível
+- **AND** o serviço permanece no ar

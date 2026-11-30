@@ -1,0 +1,109 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Isolamento entre sessões
+
+O estado de uma sessão SHALL ser legível e gravável apenas pela própria chave de sessão. Uma leitura com chave diferente SHALL NOT retornar dados de outra sessão.
+
+Uma sessão SHALL estar associada ao identificador do seller que a originou, e
+o armazenamento SHALL recusar servir o estado de uma sessão a uma requisição de
+outro seller, mesmo que a chave da sessão seja conhecida.
+
+#### Scenario: Leitura da própria sessão
+
+- **WHEN** um estado é gravado sob uma chave de sessão e lido com a mesma chave
+- **THEN** o estado previamente gravado é retornado
+
+#### Scenario: Leitura cruzada entre sessões
+
+- **WHEN** um estado é gravado sob uma chave e lido com outra chave
+- **THEN** a leitura indica ausência de estado
+- **AND** nenhum dado da primeira sessão é exposto
+
+#### Scenario: Sobrescrita da própria sessão
+
+- **WHEN** um novo estado é gravado sob uma chave que já possui estado
+- **THEN** a leitura subsequente retorna o estado mais recente
+
+#### Scenario: Sessão consultada por outro seller
+
+- **WHEN** uma sessão originada por um seller é consultada com o identificador de outro seller
+- **THEN** a leitura indica ausência de estado
+- **AND** nenhum dado da sessão original é exposto
+- **AND** a sessão original permanece íntegra para o seu dono
+
+### Requirement: Expiração por inatividade
+
+O estado de uma sessão SHALL expirar após um intervalo configurável contado a partir da última escrita. Uma escrita SHALL renovar o prazo de expiração. A expiração SHALL ser aplicada pelo próprio armazenamento e SHALL ser verificada na leitura, de modo que um armazenamento com política de expiração própria não possa servir estado vencido.
+
+#### Scenario: Sessão expirada
+
+- **WHEN** o intervalo configurado transcorre desde a última escrita sem nova escrita
+- **THEN** a leitura indica ausência de estado
+- **AND** o estado expirado não é retornado
+
+#### Scenario: Escrita renova o prazo
+
+- **WHEN** uma nova escrita ocorre antes de o intervalo transcorrer
+- **THEN** o prazo de expiração passa a contar da nova escrita
+- **AND** a leitura dentro do novo prazo retorna o estado
+
+#### Scenario: Estado vencido presente no armazenamento
+
+- **WHEN** um estado vencido ainda existe fisicamente no armazenamento
+- **THEN** a leitura o trata como ausente
+- **AND** o estado vencido não é retornado ao chamador
+
+## ADDED Requirements
+
+### Requirement: Leitura ou criação da sessão
+
+O armazenamento SHALL oferecer a leitura-ou-criação de uma sessão a partir de
+uma chave e do identificador do seller, devolvendo o estado existente quando a
+sessão é válida e um estado novo associado ao seller quando ela não existe ou
+expirou. A operação SHALL NOT devolver estado de sessão pertencente a outro
+seller.
+
+#### Scenario: Sessão inexistente é criada
+
+- **WHEN** a leitura-ou-criação é chamada para uma chave sem estado
+- **THEN** um estado novo é devolvido
+- **AND** o estado novo está associado ao seller informado
+
+#### Scenario: Sessão existente é reaproveitada
+
+- **WHEN** a leitura-ou-criação é chamada para uma chave com estado válido do mesmo seller
+- **THEN** o estado existente é devolvido
+- **AND** nenhum estado novo é criado
+
+#### Scenario: Chave de sessão de outro seller
+
+- **WHEN** a leitura-ou-criação é chamada com a chave de uma sessão de outro seller
+- **THEN** o estado da sessão original não é devolvido
+- **AND** o chamador não recebe dados de outro seller
+
+### Requirement: Seleção do armazenamento de sessão por configuração
+
+O sistema SHALL selecionar a implementação de armazenamento de sessão a partir
+da configuração, aceitando apenas os valores suportados, e SHALL falhar na
+inicialização quando o valor configurado está fora do conjunto aceito. O valor
+padrão SHALL ser o armazenamento em processo, para que execução local e testes
+não dependam de serviço externo.
+
+#### Scenario: Armazenamento em processo
+
+- **WHEN** a configuração indica o armazenamento em processo
+- **THEN** essa implementação é usada
+- **AND** nenhum serviço externo é consultado
+
+#### Scenario: Armazenamento remoto
+
+- **WHEN** a configuração indica o armazenamento remoto
+- **THEN** a implementação remota é usada
+
+#### Scenario: Backend inválido
+
+- **WHEN** a configuração indica um armazenamento fora do conjunto aceito
+- **THEN** a inicialização falha
+- **AND** a mensagem lista os valores aceitos
