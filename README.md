@@ -126,10 +126,16 @@ offline (é o que o CI usa):
 
 - **`LLM_BACKEND=mock`** interpreta a mensagem pelo roteador determinístico e redige por
   template. Não abre socket. O comportamento é idêntico ao da change 002.
-- **`LLM_BACKEND=vertexai`** usa `gemini-2.5-pro` para interpretar e `gemini-2.5-flash` para
-  redigir, via Structured Output. O modelo escolhe a intenção e a ferramenta; **números,
-  guardrails e o Top 3 vêm sempre das ferramentas determinísticas**. A redação é descartada se
-  citar número fora do conjunto auditado.
+- **`LLM_BACKEND=vertexai`** usa `gemini-2.5-flash` tanto para interpretar quanto para redigir,
+  via Structured Output. O modelo escolhe a intenção e a ferramenta; **números, guardrails e o
+  Top 3 vêm sempre das ferramentas determinísticas**. A redação é descartada se citar número
+  fora do conjunto auditado.
+
+  O orquestrador é configurável por `LLM_MODEL_ORCHESTRATOR`. O default é `gemini-2.5-flash`
+  porque `gemini-2.5-pro` responde `404 NOT_FOUND` em `us-central1` no projeto provisionado;
+  sobrescreva apenas se o tier Pro estiver habilitado no seu projeto. Atenção: `models.list()`
+  do SDK lista o **catálogo** de modelos, não o que o projeto tem liberado — a checagem tem de
+  ser uma chamada real.
 - **`RENDERER_BACKEND=mock`** devolve `card_png_base64: null` — sem Chromium, sem PNG.
 - **`RENDERER_BACKEND=playwright`** gera o card PNG de 600px com Chromium headless.
 

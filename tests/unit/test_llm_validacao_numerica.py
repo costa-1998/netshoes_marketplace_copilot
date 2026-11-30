@@ -67,3 +67,56 @@ def test_numero_inventado_ao_lado_de_sku_ainda_reprova() -> None:
     valido, inventados = validar_numeros_da_redacao(texto, [1234.56])
     assert not valido
     assert 9999.99 in inventados
+
+
+# --- Regressão da change 005: formas numéricas que o contexto pode exibir ---
+
+
+def test_float_de_alta_precisao_e_um_unico_valor() -> None:
+    """Regressão: ``0.018377065422352904`` era lido como ``0.018`` + ``377...``.
+
+    O fragmento de 15 dígitos não existia no conjunto auditado e reprovava
+    redação legítima, derrubando toda resposta que citasse KPI fracionário.
+    """
+    assert extrair_numeros("conversão de 0.018377065422352904") == [0.018377065422352904]
+
+
+def test_kpi_fracionario_auditado_e_aceito() -> None:
+    texto = "A taxa de conversão é 0.018377065422352904 e a rentabilidade 0.29319502485240767."
+    valido, inventados = validar_numeros_da_redacao(
+        texto, [0.018377065422352904, 0.29319502485240767]
+    )
+    assert valido, inventados
+
+
+def test_milhar_com_ponto_e_decimal_com_virgula() -> None:
+    assert extrair_numeros("GMV de R$ 142.304,12") == [142304.12]
+
+
+def test_milhar_com_virgula_e_decimal_com_ponto() -> None:
+    """Formato en-US: o ramo de milhar tem de vencer o decimal simples."""
+    assert extrair_numeros("GMV de 142,304.12") == [142304.12]
+
+
+def test_milhar_pt_br_com_multiplos_grupos() -> None:
+    assert extrair_numeros("R$ 1.234.567,89") == [1234567.89]
+
+
+def test_notacao_cientifica() -> None:
+    assert extrair_numeros("variação de 1.5e-7") == [1.5e-07]
+    assert extrair_numeros("ordem de 2,5E+10") == [25000000000.0]
+
+
+def test_sku_ao_lado_de_valor_continua_descartado() -> None:
+    texto = "SKU C79-1588-010-38 e C79-1700-001-36: impacto de R$ 1.234,56/mês."
+    assert extrair_numeros(texto) == [1234.56]
+    valido, inventados = validar_numeros_da_redacao(texto, [1234.56])
+    assert valido, inventados
+
+
+def test_afrouxamento_da_forma_nao_afrouxa_o_guardrail() -> None:
+    """Aceitar mais formatos não pode aceitar mais números."""
+    texto = "A conversão é 0.018377065422352904 e o impacto R$ 9.999,99/mês."
+    valido, inventados = validar_numeros_da_redacao(texto, [0.018377065422352904, 1234.56])
+    assert not valido
+    assert 9999.99 in inventados

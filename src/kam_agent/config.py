@@ -33,7 +33,13 @@ class Settings(BaseSettings):
     google_genai_use_vertexai: int = 1
     google_cloud_project: str = "pdia0024"
     gcp_location: str = "us-central1"
-    llm_model_orchestrator: str = "gemini-2.5-pro"
+    #: Modelo de orquestração (interpretação da mensagem). O default é o modelo
+    #: disponível no ambiente provisionado: ``gemini-2.5-pro`` responde 404 em
+    #: ``us-central1`` no projeto ``pdia0024``, e um default que não responde
+    #: faz o modo ``vertexai`` degradar em silêncio para o roteador
+    #: determinístico (design D3 da change 005). Ambientes com o tier Pro
+    #: habilitado sobrescrevem por ``LLM_MODEL_ORCHESTRATOR``.
+    llm_model_orchestrator: str = "gemini-2.5-flash"
     llm_model_specialists: str = "gemini-2.5-flash"
 
     renderer_backend: BackendRenderer = "mock"

@@ -13,7 +13,9 @@ Construir um **Key Account Manager (KAM) Virtual** focado em sellers **Long Tail
 * **API & Contratos:** FastAPI + Pydantic v2 (`pydantic-settings` para configuração).
 * **Orquestração Multi-Agente:** LangGraph (`StateGraph`).
 * **Provedor LLM:** Google Cloud Vertex AI (`langchain-google-vertexai` / `google-genai`) via Application Default Credentials (ADC).
-  * Orquestrador: `gemini-2.5-pro`
+  * Orquestrador: `gemini-2.5-flash` (default; o tier Pro é opcional por
+    `LLM_MODEL_ORCHESTRATOR` — `gemini-2.5-pro` responde 404 no projeto
+    provisionado `pdia0024` em `us-central1`)
   * Subagentes Especialistas: `gemini-2.5-flash`
 * **Data Warehouse & Fixtures:** Google BigQuery (`google-cloud-bigquery`) com adaptador local determinístico (`DW_BACKEND=mock` lendo `tests/fixtures/seller_master.csv` e `tests/fixtures/seller_sku_sales.csv`).
 * **Validação SQL Dinâmica:** `sqlglot` (AST parser).
