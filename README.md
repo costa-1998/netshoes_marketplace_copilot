@@ -75,6 +75,33 @@ BigQuery, que é um stub explícito nesta change e levanta `NotImplementedError`
 - Teste de integração: `tests/integration/` — usa as fixtures reais e **se auto-pula** quando
   elas estão ausentes (caso do CI).
 
+## Consolidar e diagnosticar offline
+
+Os motores determinísticos da change 002 rodam sobre as fixtures, sem GCP e sem LLM:
+
+```bash
+PYTHONPATH=src .venv/bin/python -c "
+from datetime import date
+from kam_agent.adapters.mock_seller_data import CsvMockSellerAdapter
+from kam_agent.tools.diagnostico import diagnosticar_catalogo_do_seller
+
+porta = CsvMockSellerAdapter(
+    caminho_dados='tests/fixtures/seller_sku_sales.csv',
+    caminho_master='tests/fixtures/seller_master.csv',
+)
+for d in diagnosticar_catalogo_do_seller(porta, {'id_seller': '10024'}, date(2026, 11, 27)):
+    print(d.sku_filho, d.gargalo.value, d.severidade.value, d.impacto_mensal_estimado)
+"
+```
+
+- `domain/aggregation.py` — `consolidar_janela` soma as **métricas de fluxo** (unidades,
+  receita, funil) e lê as **métricas de estado** (estoque, cobertura, preço, Buy Box) do último
+  snapshot da janela.
+- `domain/diagnostic_engine.py` — `diagnosticar_catalogo` transforma cada SKU consolidado em
+  gargalo, severidade, ação e **impacto mensal em R$/30 dias** com fórmula declarada por
+  gargalo. A simulação de preço (`domain/price_simulation.py`) calcula o preço-piso que
+  sustenta `rentabilidade > 0.05` e bloqueia redução com 1P ativo ou ruptura de Curva A.
+
 ## Qualidade
 
 ```bash
@@ -87,10 +114,12 @@ BigQuery, que é um stub explícito nesta change e levanta `NotImplementedError`
 ```
 src/kam_agent/
 ├── config.py        # Settings (pydantic-settings), backends validados
-├── domain/          # enums, modelos Pydantic, guardrails puros, exceções
+├── domain/          # enums, modelos Pydantic, guardrails puros, exceções,
+│                    # aggregation (consolidação), diagnostic_engine, price_simulation
 ├── ports/           # SellerDataPort, SessionMemoryPort (Protocol)
 ├── adapters/        # schema_mapping, mock CSV, BigQuery stub, memória, factory
-├── tools/           # ferramentas determinísticas (seller do estado, não do prompt)
+├── tools/           # ferramentas determinísticas (seller do estado, não do prompt):
+│                    # seller_performance, gargalo, diagnostico, simulador
 ├── agents/          # estado, roteador, grafo LangGraph
 └── api/             # schemas, dependências, rotas, app
 ```

@@ -8,9 +8,15 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from kam_agent.domain.enums import ResultadoGuardrail
 from kam_agent.domain.models import PerformanceSKU
-from kam_agent.domain.price_simulation import simular_reducao_para_vencedor
+from kam_agent.domain.price_simulation import (
+    calcular_preco_piso,
+    custo_unitario_implicito,
+    simular_reducao_para_vencedor,
+)
 
 
 def _registro(
@@ -80,3 +86,77 @@ def test_preco_ja_competitivo_sem_reducao() -> None:
     resultado = simular_reducao_para_vencedor(_registro(90.0, 95.0, 50.0))
     assert resultado.resultado is ResultadoGuardrail.APROVADO
     assert resultado.preco_projetado == 90.0
+
+
+# --- 3.1 custo unitário implícito ------------------------------------------
+
+
+def test_custo_unitario_derivado_do_estado() -> None:
+    # custo = 100*0.8 - 300/10 = 80 - 30 = 50
+    assert custo_unitario_implicito(_registro(100.0, 90.0, 50.0)) == pytest.approx(50.0)
+
+
+def test_custo_unitario_ausente_quando_unidades_zero() -> None:
+    registro = _registro(100.0, 90.0, 50.0).model_copy(update={"unidades_vendidas": 0.0})
+    assert custo_unitario_implicito(registro) is None
+
+
+# --- 3.2 preço-piso --------------------------------------------------------
+
+
+def test_preco_piso_formula_fechada() -> None:
+    # custo=50, comissao=0.2, piso=0.05 -> 50 / (0.8 - 0.05) = 66.666...
+    assert calcular_preco_piso(50.0, 0.2) == pytest.approx(50.0 / 0.75)
+
+
+def test_preco_piso_maior_que_vencedor_quando_reducao_viola_piso() -> None:
+    # Custo 70: reduzir a 90 dá 2,2% < 5%. Piso = 70/0.75 = 93,33 > 90.
+    resultado = simular_reducao_para_vencedor(_registro(100.0, 90.0, 70.0))
+    assert resultado.resultado is ResultadoGuardrail.BLOQUEADO
+    assert resultado.preco_piso is not None
+    assert resultado.preco_piso > 90.0
+
+
+def test_preco_piso_menor_que_vencedor_quando_reducao_aprovada() -> None:
+    # Custo 50: reduzir a 90 dá 24,4% > 5%. Piso = 66,67 < 90.
+    resultado = simular_reducao_para_vencedor(_registro(100.0, 90.0, 50.0))
+    assert resultado.resultado is ResultadoGuardrail.APROVADO
+    assert resultado.preco_piso is not None
+    assert resultado.preco_piso <= 90.0
+
+
+def test_preco_piso_inatingivel_quando_comissao_alta() -> None:
+    assert calcular_preco_piso(50.0, 0.96) is None
+
+
+# --- 3.3 bloqueio por 1P e Curva A -----------------------------------------
+
+
+def test_1p_ativo_bloqueia_reducao() -> None:
+    registro = _registro(100.0, 90.0, 50.0).model_copy(update={"tem_1p": True})
+    resultado = simular_reducao_para_vencedor(registro)
+    assert resultado.resultado is ResultadoGuardrail.BLOQUEADO
+    assert "1P" in resultado.motivo
+
+
+def test_curva_a_em_ruptura_bloqueia_reducao() -> None:
+    registro = _registro(100.0, 90.0, 50.0).model_copy(
+        update={"categoria_curva": "A", "cobertura": 1.0}
+    )
+    resultado = simular_reducao_para_vencedor(registro)
+    assert resultado.resultado is ResultadoGuardrail.BLOQUEADO
+    assert "Curva A" in resultado.motivo
+
+
+def test_curva_a_com_cobertura_suficiente_nao_bloqueia() -> None:
+    registro = _registro(100.0, 90.0, 50.0).model_copy(
+        update={"categoria_curva": "A", "cobertura": 30.0}
+    )
+    assert simular_reducao_para_vencedor(registro).resultado is ResultadoGuardrail.APROVADO
+
+
+def test_sem_1p_e_fora_de_ruptura_nao_bloqueia() -> None:
+    registro = _registro(100.0, 90.0, 50.0).model_copy(
+        update={"tem_1p": False, "categoria_curva": "B", "cobertura": 1.0}
+    )
+    assert simular_reducao_para_vencedor(registro).resultado is ResultadoGuardrail.APROVADO

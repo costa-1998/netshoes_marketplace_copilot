@@ -29,6 +29,10 @@ TAXA_CANCELAMENTO_LIMITE = 0.15
 QUEDA_FUNIL_ACENTUADA = 0.30
 
 
+class FunilNaoAvaliavel(ValueError):
+    """O funil não tem etapas suficientes para calcular a queda."""
+
+
 def _resultado(
     guardrail: str, resultado: ResultadoGuardrail, motivo: str
 ) -> ResultadoGuardrailDetalhado:
@@ -157,12 +161,15 @@ def avaliar_ruptura_curva_a(registro: PerformanceSKU) -> ResultadoGuardrailDetal
     )
 
 
-_ETAPAS_FUNIL: tuple[tuple[EtapaFunil, str], ...] = (
-    (EtapaFunil.CLIQUES, "cliques"),
+#: Transições do funil que caracterizam atrito de **checkout**.
+#:
+#: ``cliques -> adicao_ao_carrinho`` fica de fora: é abandono natural de
+#: navegação na PDP, não atrito de checkout (constituição, guardrail #5, que
+#: nomeia apenas carrinho -> envio -> pagamento).
+_ETAPAS_CHECKOUT: tuple[tuple[EtapaFunil, str], ...] = (
     (EtapaFunil.CARRINHO, "adicao_ao_carrinho"),
     (EtapaFunil.ENVIO, "adicao_de_informacoes_de_envio"),
     (EtapaFunil.PAGAMENTO, "adicao_de_pagamento"),
-    (EtapaFunil.FATURADAS, "compras_faturadas"),
 )
 
 
@@ -171,36 +178,50 @@ def _valor_etapa(registro: PerformanceSKU, campo: str) -> float | None:
     return float(valor) if valor is not None else None
 
 
-def diagnosticar_funil(registro: PerformanceSKU) -> ResultadoGuardrailDetalhado:
-    """Abandono de funil entre etapas consecutivas (guardrail #5).
+def calcular_queda_maxima_checkout(registro: PerformanceSKU) -> tuple[float, str | None]:
+    """Maior queda relativa nas transições de checkout (design D11).
 
-    ``sessoes`` fica fora da comparação: a fixture original a trazia menor que
-    ``cliques``, e a constituição só exige a cadeia carrinho → faturadas.
+    Considera apenas ``carrinho -> envio`` e ``envio -> pagamento``. A queda
+    ``cliques -> carrinho`` é abandono natural de navegação na PDP e não é
+    atrito de checkout (constituição, guardrail #5).
+
+    Devolve ``(queda, etapa)``, onde ``etapa`` é o nome do campo de destino da
+    transição de maior queda, ou ``None`` quando nenhuma transição decresce.
+
+    Levanta :class:`FunilNaoAvaliavel` quando uma etapa necessária está ausente
+    ou a etapa anterior não tem volume — o chamador decide como degradar.
     """
     queda_maxima = 0.0
     etapa_queda: str | None = None
 
     for (_, campo_anterior), (etapa_atual, campo_atual) in zip(
-        _ETAPAS_FUNIL, _ETAPAS_FUNIL[1:], strict=False
+        _ETAPAS_CHECKOUT, _ETAPAS_CHECKOUT[1:], strict=False
     ):
         anterior = _valor_etapa(registro, campo_anterior)
         atual = _valor_etapa(registro, campo_atual)
         if anterior is None or atual is None:
-            return _resultado(
-                "funil",
-                ResultadoGuardrail.NAO_AVALIAVEL,
-                f"Etapa '{campo_anterior}' ou '{campo_atual}' ausente.",
-            )
+            raise FunilNaoAvaliavel(f"Etapa '{campo_anterior}' ou '{campo_atual}' ausente.")
         if anterior <= 0:
-            return _resultado(
-                "funil",
-                ResultadoGuardrail.NAO_AVALIAVEL,
-                f"Etapa '{campo_anterior}' sem volume para calcular conversão.",
-            )
+            raise FunilNaoAvaliavel(f"Etapa '{campo_anterior}' sem volume para calcular conversão.")
         queda = (anterior - atual) / anterior
         if queda > queda_maxima:
             queda_maxima = queda
             etapa_queda = etapa_atual.value
+
+    return queda_maxima, etapa_queda
+
+
+def diagnosticar_funil(registro: PerformanceSKU) -> ResultadoGuardrailDetalhado:
+    """Abandono de checkout entre etapas consecutivas (guardrail #5).
+
+    ``sessoes`` e ``cliques`` ficam fora da comparação: a constituição só exige
+    a cadeia carrinho -> envio -> pagamento, e o passo cliques -> carrinho é
+    abandono de PDP, não atrito de checkout.
+    """
+    try:
+        queda_maxima, etapa_queda = calcular_queda_maxima_checkout(registro)
+    except FunilNaoAvaliavel as exc:
+        return _resultado("funil", ResultadoGuardrail.NAO_AVALIAVEL, str(exc))
 
     if etapa_queda is not None and queda_maxima >= QUEDA_FUNIL_ACENTUADA:
         return _resultado(

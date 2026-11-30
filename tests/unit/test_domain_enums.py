@@ -6,6 +6,7 @@ from kam_agent.domain.enums import (
     EtapaFunil,
     Granularidade,
     ResultadoGuardrail,
+    Severidade,
     TipoGargalo,
     TipoRecomendacao,
 )
@@ -38,6 +39,18 @@ def test_tipo_recomendacao_membros() -> None:
     assert TipoRecomendacao.REDUCAO_PRECO in TipoRecomendacao
     assert TipoRecomendacao.AJUSTE_FRETE_PRAZO in TipoRecomendacao
     assert TipoRecomendacao.NENHUMA in TipoRecomendacao
+
+
+def test_severidade_membros_e_ordem() -> None:
+    assert {s.value for s in Severidade} == {
+        "critica",
+        "alta",
+        "media",
+        "baixa",
+        "nao_avaliavel",
+    }
+    assert [s.ordem for s in Severidade] == [0, 1, 2, 3, 4]
+    assert Severidade.CRITICA.ordem < Severidade.BAIXA.ordem
 
 
 def test_etapa_funil_ordem() -> None:

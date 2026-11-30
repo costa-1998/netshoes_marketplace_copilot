@@ -15,28 +15,15 @@ from langgraph.graph import END, START, StateGraph
 
 from kam_agent.agents.router import ESPECIALISTA_PADRAO, gargalos_por_especialista, rotear
 from kam_agent.agents.state import EstadoAgente, validar_estado
+from kam_agent.domain.aggregation import JANELA_PADRAO_DIAS, consolidar_janela
+from kam_agent.domain.diagnostic_engine import DiagnosticoSKU, diagnosticar_catalogo
 from kam_agent.domain.enums import TipoGargalo, TipoRecomendacao
-from kam_agent.domain.guardrails import (
-    avaliar_todos,
-    classificar_gargalo,
-    consolidar_top3,
-    guardrails_da_acao,
-)
+from kam_agent.domain.guardrails import consolidar_top3, guardrails_da_acao
 from kam_agent.domain.models import PerformanceSKU, Recomendacao
 from kam_agent.ports.seller_data import SellerDataPort
 from kam_agent.tools.seller_performance import resumir_performance
 
 logger = logging.getLogger(__name__)
-
-#: Impacto estimado por tipo de gargalo, usado pelo especialista substituto.
-_IMPACTO_POR_GARGALO: dict[TipoGargalo, float] = {
-    TipoGargalo.RUPTURA_CURVA_A: 5000.0,
-    TipoGargalo.LOGISTICA_PRAZO_FRETE: 3000.0,
-    TipoGargalo.PRECO_ACIMA_CONCORRENTE: 2500.0,
-    TipoGargalo.CANCELAMENTO_ALTO: 2000.0,
-    TipoGargalo.ATRITO_CHECKOUT: 1500.0,
-    TipoGargalo.TRAVA_1P: 1000.0,
-}
 
 _RECOMENDACAO_POR_GARGALO: dict[TipoGargalo, TipoRecomendacao] = {
     TipoGargalo.RUPTURA_CURVA_A: TipoRecomendacao.REPOSICAO_ESTOQUE,
@@ -47,26 +34,22 @@ _RECOMENDACAO_POR_GARGALO: dict[TipoGargalo, TipoRecomendacao] = {
 }
 
 
-def _impacto(registro: PerformanceSKU, gargalo: TipoGargalo, receita_janela: float) -> float:
-    base = _IMPACTO_POR_GARGALO.get(gargalo, 0.0)
-    return base + receita_janela
-
-
 def _recomendar(
-    registro: PerformanceSKU, gargalo: TipoGargalo, receita_janela: float
+    registro: PerformanceSKU,
+    gargalo: TipoGargalo,
+    impacto_financeiro_estimado: float,
 ) -> Recomendacao | None:
-    """Recomendação por SKU, com impacto acumulado na janela.
+    """Recomendação por SKU, com o impacto já calculado pelo diagnóstico.
 
-    A janela traz um registro por dia; a recomendação é por SKU filho, então
-    o impacto soma a receita do período em vez de contar cada dia como uma
-    recomendação distinta.
+    O impacto vem do diagnóstico determinístico (R$/mês), não de uma tabela
+    constante por gargalo (design D8).
     """
     tipo = _RECOMENDACAO_POR_GARGALO.get(gargalo)
     if tipo is None:
         return None
     return Recomendacao(
         tipo=tipo,
-        impacto_financeiro_estimado=_impacto(registro, gargalo, receita_janela),
+        impacto_financeiro_estimado=impacto_financeiro_estimado,
         justificativa=(
             f"Gargalo {gargalo.value} identificado no SKU {registro.sku_filho or registro.sku_pai}."
         ),
@@ -74,6 +57,23 @@ def _recomendar(
         sku_filho=registro.sku_filho,
         gargalo=gargalo,
         guardrails=guardrails_da_acao(registro, tipo),
+    )
+
+
+def _recomendar_do_diagnostico(diagnostico: DiagnosticoSKU) -> Recomendacao | None:
+    """Converte um diagnóstico avaliável em recomendação, se houver ação."""
+    if not diagnostico.avaliado:
+        return None
+    if diagnostico.acao_recomendada is TipoRecomendacao.NENHUMA:
+        return None
+    return Recomendacao(
+        tipo=diagnostico.acao_recomendada,
+        impacto_financeiro_estimado=diagnostico.impacto_mensal_estimado or 0.0,
+        justificativa=diagnostico.motivo,
+        sku_pai=diagnostico.sku_pai,
+        sku_filho=diagnostico.sku_filho,
+        gargalo=diagnostico.gargalo,
+        guardrails=diagnostico.guardrails,
     )
 
 
@@ -105,35 +105,27 @@ def no_especialista(
     especialista = estado.get("especialista") or ESPECIALISTA_PADRAO
 
     # O seller vem do estado da execução (a ferramenta não aceita id_seller).
-    registros = resumir_performance(porta, estado, data_referencia)
+    # A leitura usa a mesma janela da consolidação (design D9).
+    registros = resumir_performance(porta, estado, data_referencia, janela_dias=JANELA_PADRAO_DIAS)
 
     gargalos_relevantes = gargalos_por_especialista(especialista)
 
-    # Agrega a janela por SKU filho: o registro mais recente representa o SKU
-    # e a receita do período entra no impacto.
-    por_sku: dict[str, tuple[PerformanceSKU, float]] = {}
-    for registro in registros:
-        chave = registro.sku_filho or registro.sku_pai
-        receita = registro.receita_faturada or 0.0
-        anterior = por_sku.get(chave)
-        if anterior is None or registro.data > anterior[0].data:
-            por_sku[chave] = (registro, (anterior[1] if anterior else 0.0) + receita)
-        else:
-            por_sku[chave] = (anterior[0], anterior[1] + receita)
+    consolidados = consolidar_janela(registros, janela_dias=JANELA_PADRAO_DIAS)
+    diagnosticos = diagnosticar_catalogo(consolidados)
 
     recomendacoes: list[Recomendacao] = []
-    for registro, receita_janela in por_sku.values():
-        gargalo = classificar_gargalo(registro)
-        if gargalos_relevantes and gargalo not in gargalos_relevantes:
+    for diagnostico in diagnosticos:
+        if gargalos_relevantes and diagnostico.gargalo not in gargalos_relevantes:
             continue
-        recomendacao = _recomendar(registro, gargalo, receita_janela)
+        recomendacao = _recomendar_do_diagnostico(diagnostico)
         if recomendacao is not None:
             recomendacoes.append(recomendacao)
 
     return {
         "registros": registros,
+        "diagnosticos": diagnosticos,
         "recomendacoes": tuple(recomendacoes),
-        "guardrails": tuple(g for registro in registros for g in avaliar_todos(registro)),
+        "guardrails": tuple(g for d in diagnosticos for g in d.guardrails),
     }
 
 

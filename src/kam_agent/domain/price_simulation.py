@@ -1,9 +1,9 @@
-"""Simulação de preço com piso de rentabilidade (guardrail #6).
+"""Simulação de preço com piso de rentabilidade (guardrail #6, design D6/D7).
 
 Recalcula a rentabilidade projetada ao reduzir ``preco_por`` para
 ``winner_avg_price``, mantendo o custo unitário e o percentual de comissão
 vigentes. Rejeita a simulação quando a rentabilidade projetada não permanece
-acima de 5%.
+acima de 5%, quando o SKU tem 1P ativo ou quando está em ruptura de Curva A.
 """
 
 from __future__ import annotations
@@ -19,9 +19,10 @@ class ResultadoSimulacaoPreco(ResultadoGuardrailDetalhado):
     preco_projetado: float | None = None
     rentabilidade_projetada: float | None = None
     margem_projetada: float | None = None
+    preco_piso: float | None = None
 
 
-def _custo_unitario(registro: PerformanceSKU) -> float | None:
+def custo_unitario_implicito(registro: PerformanceSKU) -> float | None:
     """Custo unitário implícito, derivado do estado atual do registro.
 
     ``custo = preco_por * (1 - comissao) - margem / unidades``
@@ -33,6 +34,44 @@ def _custo_unitario(registro: PerformanceSKU) -> float | None:
     if preco is None or comissao is None or margem is None or not unidades:
         return None
     return preco * (1 - comissao) - margem / unidades
+
+
+def calcular_preco_piso(
+    custo: float,
+    comissao: float,
+    piso: float = PISO_RENTABILIDADE,
+) -> float | None:
+    """Menor preço que sustenta ``rentabilidade > piso`` (design D6).
+
+    A rentabilidade projetada é ``(preco * (1 - comissao) - custo) / preco``.
+    Resolvendo ``> piso``: ``preco_piso = custo / (1 - comissao - piso)``.
+    Devolve ``None`` quando o denominador não é positivo — o piso é
+    inatingível para qualquer preço.
+    """
+    denominador = 1 - comissao - piso
+    if denominador <= 0:
+        return None
+    if custo < 0:
+        return 0.0
+    return custo / denominador
+
+
+def _margem_total(preco: float, custo: float, comissao: float, unidades: float) -> float:
+    return (preco * (1 - comissao) - custo) * unidades
+
+
+def _bloqueio_por_guardrail(registro: PerformanceSKU) -> str | None:
+    """Motivo de bloqueio por 1P ou ruptura de Curva A, se houver (design D7)."""
+    from kam_agent.domain.guardrails import avaliar_ruptura_curva_a
+
+    if registro.tem_1p:
+        return "SKU filho com 1P ativo: redução de preço proibida pela trava 1P."
+
+    ruptura = avaliar_ruptura_curva_a(registro)
+    if ruptura.resultado is ResultadoGuardrail.BLOQUEADO:
+        return f"SKU filho em ruptura de Curva A: {ruptura.motivo}"
+
+    return None
 
 
 def simular_reducao_para_vencedor(
@@ -57,6 +96,15 @@ def simular_reducao_para_vencedor(
             preco_projetado=registro.preco_por,
         )
 
+    bloqueio = _bloqueio_por_guardrail(registro)
+    if bloqueio is not None:
+        return ResultadoSimulacaoPreco(
+            guardrail=guardrail,
+            resultado=ResultadoGuardrail.BLOQUEADO,
+            motivo=bloqueio,
+            preco_projetado=preco_alvo,
+        )
+
     comissao = registro.percentual_de_comissao
     if comissao is None:
         return ResultadoSimulacaoPreco(
@@ -66,7 +114,7 @@ def simular_reducao_para_vencedor(
             preco_projetado=preco_alvo,
         )
 
-    custo = _custo_unitario(registro)
+    custo = custo_unitario_implicito(registro)
     if custo is None:
         return ResultadoSimulacaoPreco(
             guardrail=guardrail,
@@ -85,8 +133,9 @@ def simular_reducao_para_vencedor(
             preco_projetado=preco_alvo,
         )
 
-    margem_projetada = (preco_alvo * (1 - comissao) - custo) * unidades
+    margem_projetada = _margem_total(preco_alvo, custo, comissao, unidades)
     rentabilidade_projetada = margem_projetada / receita_projetada
+    preco_piso = calcular_preco_piso(custo, comissao)
 
     if rentabilidade_projetada <= PISO_RENTABILIDADE:
         return ResultadoSimulacaoPreco(
@@ -99,6 +148,7 @@ def simular_reducao_para_vencedor(
             preco_projetado=preco_alvo,
             rentabilidade_projetada=rentabilidade_projetada,
             margem_projetada=margem_projetada,
+            preco_piso=preco_piso,
         )
 
     return ResultadoSimulacaoPreco(
@@ -111,4 +161,5 @@ def simular_reducao_para_vencedor(
         preco_projetado=preco_alvo,
         rentabilidade_projetada=rentabilidade_projetada,
         margem_projetada=margem_projetada,
+        preco_piso=preco_piso,
     )
