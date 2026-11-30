@@ -2,23 +2,32 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import date
 
 from fastapi import APIRouter, Depends, Header, Request
 
 from kam_agent.adapters.bigquery_seller_data import BigQuerySellerAdapter
+from kam_agent.adapters.card_renderer import chromium_disponivel
+from kam_agent.adapters.vertex_ai_adapter import vertex_ai_disponivel
 from kam_agent.agents.graph import executar
 from kam_agent.api.dependencies import (
     obter_porta_dados,
+    obter_porta_llm,
     obter_porta_memoria,
+    obter_porta_renderer,
     obter_settings,
 )
 from kam_agent.api.schemas import RequisicaoChat, RespostaChat, RespostaHealth
 from kam_agent.config import Settings
 from kam_agent.domain.exceptions import SellerNaoEncontrado
+from kam_agent.ports.llm_port import LLMPort
+from kam_agent.ports.renderer_port import RendererPort
 from kam_agent.ports.seller_data import SellerDataPort
 from kam_agent.ports.session_memory import SessionMemoryPort
+
+logger = logging.getLogger(__name__)
 
 
 class FalhaInterna(RuntimeError):
@@ -54,20 +63,40 @@ def _resolver_sessao(
     return chave, id_seller
 
 
+def _dependencias_indisponiveis(
+    settings: Settings,
+    porta_dados: SellerDataPort,
+) -> list[str]:
+    """Dependências selecionadas que não estão operacionais (design D8)."""
+    indisponiveis: list[str] = []
+    if isinstance(porta_dados, BigQuerySellerAdapter):
+        indisponiveis.append("dw_backend=bigquery (BigQuerySellerAdapter não implementado)")
+    if settings.llm_backend == "vertexai" and not vertex_ai_disponivel():
+        indisponiveis.append(
+            "llm_backend=vertexai (Application Default Credentials ausente; "
+            "rode 'gcloud auth application-default login')"
+        )
+    if settings.renderer_backend == "playwright" and not chromium_disponivel():
+        indisponiveis.append(
+            "renderer_backend=playwright (Chromium ausente; rode 'playwright install chromium')"
+        )
+    return indisponiveis
+
+
 @router.get("/health", response_model=RespostaHealth)
 def health(
     settings: Settings = Depends(obter_settings),
     porta_dados: SellerDataPort = Depends(obter_porta_dados),
 ) -> RespostaHealth:
     """Reporta os backends em uso e dependências indisponíveis."""
-    indisponiveis: list[str] = []
-    if isinstance(porta_dados, BigQuerySellerAdapter):
-        indisponiveis.append("dw_backend=bigquery (BigQuerySellerAdapter não implementado)")
+    indisponiveis = _dependencias_indisponiveis(settings, porta_dados)
 
     return RespostaHealth(
         status="degradado" if indisponiveis else "ok",
         dw_backend=settings.dw_backend,
         memory_backend=settings.memory_backend,
+        llm_backend=settings.llm_backend,
+        renderer_backend=settings.renderer_backend,
         dependencias_indisponiveis=indisponiveis,
     )
 
@@ -78,6 +107,8 @@ def chat(
     request: Request,
     porta_dados: SellerDataPort = Depends(obter_porta_dados),
     memoria: SessionMemoryPort = Depends(obter_porta_memoria),
+    llm: LLMPort | None = Depends(obter_porta_llm),
+    renderer: RendererPort | None = Depends(obter_porta_renderer),
     x_sessao: str | None = Header(default=None, alias="X-Sessao"),
     x_seller: str | None = Header(default=None, alias="X-Seller-Id"),
 ) -> RespostaChat:
@@ -93,6 +124,8 @@ def chat(
         mensagem=requisicao.mensagem,
         correlation_id=correlation_id,
         data_referencia=date.today(),
+        llm=llm,
+        renderer=renderer,
     )
 
     if estado.get("erro"):
@@ -107,4 +140,5 @@ def chat(
         id_seller=id_seller,
         especialista=estado.get("especialista"),
         total_recomendacoes=len(estado.get("recomendacoes") or ()),
+        card_png_base64=estado.get("card_png_base64"),
     )

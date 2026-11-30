@@ -30,3 +30,33 @@ def test_porta_dados_bigquery() -> None:
 def test_porta_memoria() -> None:
     porta = obter_porta_memoria(Settings(memory_backend="memory"))
     assert isinstance(porta, InMemorySessionAdapter)
+
+
+def test_porta_llm_mock() -> None:
+    from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter
+    from kam_agent.api.dependencies import obter_porta_llm
+
+    assert isinstance(obter_porta_llm(Settings(llm_backend="mock")), MockLLMAdapter)
+
+
+def test_porta_llm_vertexai() -> None:
+    from kam_agent.adapters.vertex_ai_adapter import VertexAIAdapter
+    from kam_agent.api.dependencies import obter_porta_llm
+
+    assert isinstance(obter_porta_llm(Settings(llm_backend="vertexai")), VertexAIAdapter)
+
+
+def test_porta_renderer_mock() -> None:
+    from kam_agent.adapters.card_renderer import MockRenderer
+    from kam_agent.api.dependencies import obter_porta_renderer
+
+    assert isinstance(obter_porta_renderer(Settings(renderer_backend="mock")), MockRenderer)
+
+
+def test_porta_renderer_playwright() -> None:
+    from kam_agent.adapters.card_renderer import PlaywrightCardRenderer
+    from kam_agent.api.dependencies import obter_porta_renderer
+
+    assert isinstance(
+        obter_porta_renderer(Settings(renderer_backend="playwright")), PlaywrightCardRenderer
+    )

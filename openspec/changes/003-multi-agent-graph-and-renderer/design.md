@@ -98,6 +98,25 @@ O contexto passado a `redigir` contém apenas o que a resposta precisa: nome do 
 
 **Extração do SKU da mensagem:** heurística determinística — o primeiro token que casa com um `sku_filho` ou `sku_pai` presente no catálogo consolidado. Sem match, cai para o maior impacto de preço. A heurística é testada; o LLM não escolhe o SKU (só a intenção), para não reintroduzir a fonte de número no modelo.
 
+### D11. Implementação: desvios registrados durante a execução
+
+Três decisões tomadas na implementação, com o motivo:
+
+- **Structured Output via `google-genai` nativo, não `with_structured_output`.** O
+  `ChatVertexAI` do `langchain-google-vertexai` está depreciado em favor de
+  `langchain-google-genai`, que não está nas dependências; o SDK nativo já está e suporta
+  `response_schema`. O contrato é o mesmo: Pydantic entra, Pydantic sai, e saída fora do
+  schema levanta `ValueError` tratável (D1 preservado).
+- **O validador numérico ignora códigos de SKU.** `extrair_numeros` descarta tokens que
+  misturam letra e dígito (`C79-1588-010-38`, `F1`): são identificadores já auditados no
+  estado, não valores. Sem esse descarte, a própria redação determinística era reprovada por
+  citar o código do SKU — falso positivo que a degradação para template transformava em
+  "LLM sempre falha".
+- **`/health` também nomeia a ausência de credencial do Vertex.** `vertex_ai_disponivel()`
+  resolve a Application Default Credentials sem abrir conexão. Com `LLM_BACKEND=vertexai` sem
+  ADC, o health responde `degradado` nomeando a dependência, em vez de falhar só na primeira
+  requisição.
+
 ## Risks / Trade-offs
 
 - **[Validação numérica tem falso positivo]** → Texto legítimo que cite um número fora do conjunto auditado (ex.: "três recomendações") pode reprovar. Mitigação: a lista de números permitidos inclui contagens estruturais (1, 2, 3) e a falha degrada para o template, nunca para erro.
