@@ -20,7 +20,12 @@ Construir um **Key Account Manager (KAM) Virtual** focado em sellers **Long Tail
 * **Data Warehouse & Fixtures:** Google BigQuery (`google-cloud-bigquery`) com adaptador local determinístico (`DW_BACKEND=mock` lendo `tests/fixtures/seller_master.csv` e `tests/fixtures/seller_sku_sales.csv`).
 * **Validação SQL Dinâmica:** `sqlglot` (AST parser).
 * **Renderização Visual:** Jinja2 + Playwright (Chromium headless) gerando PNGs otimizados para WhatsApp.
-* **Memória de Sessão:** Interface `SessionMemoryPort` iniciando com adaptador `InMemorySessionAdapter` (pronto para migração futura para Redis).
+* **Armazenamento de Sessão:** Interface `SessionStorePort` com `MemorySessionStore`
+  (default, em processo) e `FirestoreSessionStore` (produção, persistente e
+  compartilhado entre instâncias). O `memory` não serve em produção porque o
+  Cloud Run recicla instâncias.
+* **Empacotamento:** `Dockerfile` multi-stage com Chromium para Playwright,
+  porta 8080 e usuário não-root; deploy no Cloud Run por `deploy/deploy.sh`.
 * **Qualidade e Testes:** `ruff` (linter/formatter) e `pytest` + `pytest-asyncio`.
 
 ---
@@ -40,8 +45,8 @@ Todo modelo Pydantic, tool determinística e query SQL deve seguir estritamente 
 ## 4. Arquitetura Hexagonal (Clean Architecture)
 Todo código em `src/kam_agent/` deve respeitar o isolamento de camadas:
 * `domain/`: Modelos Pydantic (`SellerMaster`, `SkuFilhoDailyMetrics`, `DiagnosticFinding`, `PriceSimulationResult`, `RecommendationCard`), regras de cálculo financeiro e exceções de domínio (zero dependência de GCP, FastAPI ou LangGraph).
-* `ports/`: Interfaces abstratas (`ABC` / `Protocol`) para acesso a dados (`SellerDataPort`) e memória (`SessionMemoryPort`).
-* `adapters/`: Implementações concretas (`CsvMockSellerAdapter`, `BigQuerySellerAdapter`, `InMemorySessionAdapter`).
+* `ports/`: Interfaces abstratas (`ABC` / `Protocol`) para acesso a dados (`SellerDataPort`) e sessão (`SessionStorePort`).
+* `adapters/`: Implementações concretas (`CsvMockSellerAdapter`, `BigQuerySellerAdapter`, `MemorySessionStore`).
 * `tools/`: Ferramentas determinísticas chamadas pelos agentes (recebem `id_seller` injetado pelo estado, nunca pelo prompt).
 * `agents/`: Grafo LangGraph, roteador e subagentes especialistas (Diagnóstico, Simulador de Preço e Margem, Sintetizador Top 3).
 * `api/`: Endpoints FastAPI, injeção de dependências e middlewares.

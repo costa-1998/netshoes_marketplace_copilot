@@ -52,6 +52,23 @@ class FonteDeDadosIndisponivel(DomainError):
         )
 
 
+class SessaoIndisponivel(DomainError):
+    """O armazenamento de sessão está selecionado, mas não respondeu.
+
+    Mesmo padrão de ``FonteDeDadosIndisponivel``: a mensagem nomeia a origem e
+    a natureza, sem detalhe técnico do SDK, que fica no atributo para log.
+    """
+
+    def __init__(self, origem: str, natureza: str, detalhe: str | None = None) -> None:
+        self.origem = origem
+        self.natureza = natureza
+        self.detalhe = detalhe
+        super().__init__(
+            f"Armazenamento de sessão '{origem}' indisponível ({natureza}). "
+            "Tente novamente mais tarde."
+        )
+
+
 class IdentificadorInvalido(ValueError):
     """Um identificador de origem não passou pela allowlist (design D3)."""
 

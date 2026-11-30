@@ -123,3 +123,54 @@ def test_bigquery_indisponivel_nao_derruba_o_chat(monkeypatch) -> None:
         "/chat", json={"mensagem": "diagnostico"}, headers={"X-Seller-Id": "10024"}
     )
     assert resposta.status_code == 200
+
+
+# --- change 006: health do armazenamento de sessão remoto ------------------
+
+
+def test_firestore_indisponivel_e_nomeado(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "kam_agent.api.routes.firestore_disponivel", lambda _s: (False, "permissão negada")
+    )
+    corpo = _app(dw_backend="mock", memory_backend="firestore").get("/health").json()
+    assert corpo["status"] == "degradado"
+    assert any("firestore" in dep.lower() for dep in corpo["dependencias_indisponiveis"])
+    assert any("permissão negada" in dep for dep in corpo["dependencias_indisponiveis"])
+
+
+def test_firestore_disponivel_nao_degrada(monkeypatch) -> None:
+    monkeypatch.setattr("kam_agent.api.routes.firestore_disponivel", lambda _s: (True, None))
+    corpo = _app(dw_backend="mock", memory_backend="firestore").get("/health").json()
+    assert corpo["status"] == "ok"
+    assert corpo["dependencias_indisponiveis"] == []
+
+
+def test_memory_backend_nao_verifica_firestore(monkeypatch) -> None:
+    """Com o backend em processo, nenhuma chamada ao Firestore é feita."""
+    chamadas: list[object] = []
+    monkeypatch.setattr(
+        "kam_agent.api.routes.firestore_disponivel",
+        lambda s: chamadas.append(s) or (True, None),
+    )
+    corpo = _app(dw_backend="mock", memory_backend="memory").get("/health").json()
+    assert corpo["status"] == "ok"
+    assert chamadas == []
+
+
+def test_firestore_indisponivel_nao_derruba_o_chat(monkeypatch) -> None:
+    """O health degrada, mas o /chat com sessão em processo continua operante."""
+    from kam_agent.adapters.memory_session_store import MemorySessionStore
+    from kam_agent.api.dependencies import obter_porta_sessao
+
+    monkeypatch.setattr(
+        "kam_agent.api.routes.firestore_disponivel", lambda _s: (False, "sem credencial")
+    )
+    app = create_app(Settings(dw_backend="mock", memory_backend="firestore"))
+    app.dependency_overrides[obter_porta_dados] = lambda: _PortaVazia()
+    app.dependency_overrides[obter_porta_sessao] = lambda: MemorySessionStore(ttl_segundos=600)
+    cliente = TestClient(app)
+    assert cliente.get("/health").json()["status"] == "degradado"
+    resposta = cliente.post(
+        "/chat", json={"mensagem": "diagnostico"}, headers={"X-Seller-Id": "10024"}
+    )
+    assert resposta.status_code == 200

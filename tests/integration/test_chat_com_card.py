@@ -87,6 +87,12 @@ def test_chat_com_playwright_devolve_png_base64() -> None:
 
 
 def test_card_nao_altera_contrato_da_resposta() -> None:
+    """O card é aditivo; ``sessao_id`` também (design D4 da change 006).
+
+    Este teste fixa o conjunto exato de campos, então toda mudança de contrato
+    da resposta passa por aqui de propósito: é o lugar onde se decide
+    conscientemente que um campo novo é aceitável.
+    """
     corpo = (
         _cliente("mock")
         .post("/chat", json={"mensagem": "diagnostico"}, headers={"X-Seller-Id": SELLER})
@@ -96,6 +102,7 @@ def test_card_nao_altera_contrato_da_resposta() -> None:
         "resposta",
         "correlation_id",
         "id_seller",
+        "sessao_id",
         "especialista",
         "total_recomendacoes",
         "card_png_base64",

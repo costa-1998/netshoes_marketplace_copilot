@@ -7,14 +7,15 @@ from __future__ import annotations
 
 from kam_agent.adapters.bigquery_adapter import BigQuerySellerAdapter
 from kam_agent.adapters.card_renderer import MockRenderer, PlaywrightCardRenderer
-from kam_agent.adapters.in_memory_session import InMemorySessionAdapter
+from kam_agent.adapters.firestore_session import FirestoreSessionStore
+from kam_agent.adapters.memory_session_store import MemorySessionStore
 from kam_agent.adapters.mock_seller_data import CsvMockSellerAdapter
 from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter, VertexAIAdapter
 from kam_agent.config import Settings
 from kam_agent.ports.llm_port import LLMPort
 from kam_agent.ports.renderer_port import RendererPort
 from kam_agent.ports.seller_data import SellerDataPort
-from kam_agent.ports.session_memory import SessionMemoryPort
+from kam_agent.ports.session_store import SessionStorePort
 
 
 def build_seller_data_port(settings: Settings) -> SellerDataPort:
@@ -37,12 +38,19 @@ def build_seller_data_port(settings: Settings) -> SellerDataPort:
     )
 
 
-def build_session_memory_port(settings: Settings) -> SessionMemoryPort:
-    """Resolve a porta de memória conforme ``MEMORY_BACKEND``."""
+def build_session_store_port(settings: Settings) -> SessionStorePort:
+    """Resolve a porta de sessão conforme ``MEMORY_BACKEND``."""
     if settings.memory_backend == "memory":
-        return InMemorySessionAdapter(ttl_segundos=settings.session_ttl_seconds)
+        return MemorySessionStore(ttl_segundos=settings.session_ttl_seconds)
+    if settings.memory_backend == "firestore":
+        return FirestoreSessionStore(
+            project_id=settings.gcp_project_id,
+            colecao=settings.firestore_collection,
+            ttl_segundos=settings.session_ttl_seconds,
+        )
     raise ValueError(
-        f"MEMORY_BACKEND inválido: {settings.memory_backend!r}. Valores aceitos: 'memory'."
+        f"MEMORY_BACKEND inválido: {settings.memory_backend!r}. "
+        "Valores aceitos: 'memory', 'firestore'."
     )
 
 

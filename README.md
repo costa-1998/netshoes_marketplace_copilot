@@ -52,6 +52,10 @@ Endpoints:
 O `POST /chat` recebe `{"mensagem": "..."}`. O seller **nunca** vem do corpo: use o header
 `X-Seller-Id` (ou `X-Sessao` para reaproveitar uma sessão).
 
+A resposta traz `sessao_id` no corpo **e** no header `X-Sessao`. Quem inicia a conversa sem
+enviar `X-Sessao` recebe o identificador gerado e pode continuar o histórico no turno seguinte
+mandando só esse valor — sem reenviar `X-Seller-Id`:
+
 ```bash
 curl -s http://127.0.0.1:8000/health
 
@@ -61,8 +65,18 @@ curl -s -X POST http://127.0.0.1:8000/chat \
   -d '{"mensagem": "quero ver meu diagnostico"}'
 ```
 
-Com `DW_BACKEND=bigquery`, o `/health` responde `status: degradado` nomeando o adapter
-BigQuery, que é um stub explícito nesta change e levanta `NotImplementedError`.
+```bash
+# Primeiro turno sem X-Sessao: a resposta traz o identificador.
+SESSAO=$(curl -s -X POST http://127.0.0.1:8000/chat \
+  -H 'Content-Type: application/json' -H 'X-Seller-Id: 10024' \
+  -d '{"mensagem":"quais minhas oportunidades?"}' \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["sessao_id"])')
+
+# Segundo turno: só a sessão basta.
+curl -s -X POST http://127.0.0.1:8000/chat \
+  -H 'Content-Type: application/json' -H "X-Sessao: $SESSAO" \
+  -d '{"mensagem":"e o preco do C79-160B-004-39?"}'
+```
 
 ## Backend de dados: BigQuery
 
@@ -165,6 +179,50 @@ Com `RENDERER_BACKEND=playwright` e Chromium presente, o `POST /chat` inclui
 `card_png_base64` (PNG em base64) quando há recomendações. Sem recomendações, ou com o
 renderer `mock`, o campo é `null`.
 
+## Sessão: memória do processo ou Firestore
+
+| `MEMORY_BACKEND` | Onde guarda | Quando usar |
+| :--- | :--- | :--- |
+| `memory` (default) | Dicionário do processo | Execução local, testes, CI. Não sobrevive a restart. |
+| `firestore` | Coleção do Firestore | Produção. Sobrevive a restart e é compartilhado entre instâncias. |
+
+O `memory` **não serve em produção**: o Cloud Run escala horizontalmente e recicla instâncias,
+então o turno 2 pode cair numa instância que nunca viu o turno 1 — o seller perde o fio da
+conversa sem receber erro.
+
+O isolamento é por seller: a sessão pertence ao seller que a originou e o armazenamento recusa
+servi-la a outro, mesmo que o `sessao_id` seja conhecido. A chave interna compõe
+`id_seller + sessao_id`, então dois sellers podem usar o mesmo identificador sem colidir.
+
+## Deploy no Cloud Run
+
+O `Dockerfile` é multi-stage e traz o Chromium do Playwright com as bibliotecas de sistema —
+`playwright install --with-deps` roda **antes** do `USER app`, porque precisa de root. O
+processo roda como usuário sem privilégio (UID 1000) e escuta em `PORT` (default 8080).
+
+```bash
+# Build e execução local do contêiner
+docker build -t kam-copiloto .
+docker run --rm -p 8080:8080 \
+  -e DW_BACKEND=mock -e LLM_BACKEND=mock -e RENDERER_BACKEND=playwright \
+  kam-copiloto
+curl -s http://127.0.0.1:8080/health
+```
+
+Deploy:
+
+```bash
+# 1. Criar a coleção `sessoes` no Firestore e conceder roles/datastore.user
+#    à service account do serviço.
+# 2. Habilitar as APIs: run, cloudbuild, artifactregistry, firestore, bigquery, aiplatform.
+deploy/deploy.sh
+```
+
+`deploy/cloudrun.yaml` documenta cada variável, os limites e as permissões necessárias.
+`deploy/deploy.sh` usa `gcloud run deploy --source .`, que constrói a imagem a partir do
+`Dockerfile` via Cloud Build, e verifica o `/health` ao final — falhando cedo em vez de deixar
+o problema aparecer na primeira mensagem de um seller.
+
 ## Rodar os testes
 
 ```bash
@@ -218,8 +276,8 @@ src/kam_agent/
 ├── apresentacao.py  # formatação pt-BR e KPIs agregados (card e redação)
 ├── domain/          # enums, modelos Pydantic, guardrails puros, exceções,
 │                    # aggregation (consolidação), diagnostic_engine, price_simulation
-├── ports/           # SellerDataPort, SessionMemoryPort, LLMPort, RendererPort
-├── adapters/        # schema_mapping, mock CSV, bigquery_adapter, memória, factory,
+├── ports/           # SellerDataPort, SessionStorePort, LLMPort, RendererPort
+├── adapters/        # schema_mapping, mock CSV, bigquery_adapter, sessão, factory,
 │                    # vertex_ai_adapter (+ mock), llm_validation, card_renderer
 ├── templates/       # recommendation_card.html (card de 600px)
 ├── tools/           # ferramentas determinísticas (seller do estado, não do prompt):

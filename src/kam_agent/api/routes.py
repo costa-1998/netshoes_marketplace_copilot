@@ -6,17 +6,18 @@ import logging
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
 
 from kam_agent.adapters.bigquery_adapter import bigquery_disponivel
 from kam_agent.adapters.card_renderer import chromium_disponivel
+from kam_agent.adapters.firestore_session import firestore_disponivel
 from kam_agent.adapters.vertex_ai_adapter import vertex_ai_disponivel
 from kam_agent.agents.graph import executar
 from kam_agent.api.dependencies import (
     obter_porta_dados,
     obter_porta_llm,
-    obter_porta_memoria,
     obter_porta_renderer,
+    obter_porta_sessao,
     obter_settings,
 )
 from kam_agent.api.schemas import RequisicaoChat, RespostaChat, RespostaHealth
@@ -25,7 +26,7 @@ from kam_agent.domain.exceptions import SellerNaoEncontrado
 from kam_agent.ports.llm_port import LLMPort
 from kam_agent.ports.renderer_port import RendererPort
 from kam_agent.ports.seller_data import SellerDataPort
-from kam_agent.ports.session_memory import SessionMemoryPort
+from kam_agent.ports.session_store import SessionStorePort
 
 logger = logging.getLogger(__name__)
 
@@ -45,22 +46,37 @@ CHAVE_SELLER = "id_seller"
 
 
 def _resolver_sessao(
-    memoria: SessionMemoryPort,
+    sessao: SessionStorePort,
     chave_sessao: str | None,
     id_seller_sessao: str | None,
 ) -> tuple[str, str]:
     """Devolve ``(chave_sessao, id_seller)``, criando sessão se necessário.
 
     O seller vem da sessão (ou do header autenticado), nunca do corpo.
+
+    Quatro casos, em ordem:
+
+    1. chave + seller → sessão daquele seller (cria se não existir);
+    2. chave sem seller → o dono da sessão é o seller (design D3);
+    3. sem chave, com seller → sessão nova, com chave gerada;
+    4. sem chave nem seller → erro, como antes: criar sessão não inventa seller.
     """
-    chave = chave_sessao or str(uuid.uuid4())
-    estado = memoria.ler(chave) or {}
-    id_seller = estado.get(CHAVE_SELLER) or id_seller_sessao
-    if not id_seller:
-        raise SellerNaoEncontrado("(sessão sem seller)")
-    if estado.get(CHAVE_SELLER) != id_seller:
-        memoria.gravar(chave, {**estado, CHAVE_SELLER: id_seller})
-    return chave, id_seller
+    if chave_sessao and id_seller_sessao:
+        sessao.ler_ou_criar(chave_sessao, id_seller_sessao)
+        return chave_sessao, id_seller_sessao
+
+    if chave_sessao:
+        dono = sessao.dono_da_sessao(chave_sessao)
+        if dono is None:
+            raise SellerNaoEncontrado("(sessão sem seller)")
+        return chave_sessao, dono
+
+    if id_seller_sessao:
+        chave = str(uuid.uuid4())
+        sessao.ler_ou_criar(chave, id_seller_sessao)
+        return chave, id_seller_sessao
+
+    raise SellerNaoEncontrado("(sessão sem seller)")
 
 
 def _dependencias_indisponiveis(
@@ -75,6 +91,13 @@ def _dependencias_indisponiveis(
             indisponiveis.append(
                 f"dw_backend=bigquery ({motivo}; verifique 'gcloud auth "
                 "application-default login' e o acesso ao dataset)"
+            )
+    if settings.memory_backend == "firestore":
+        ok, motivo = firestore_disponivel(settings)
+        if not ok:
+            indisponiveis.append(
+                f"memory_backend=firestore ({motivo}; verifique a credencial ADC e "
+                "a permissão 'datastore.user' na coleção)"
             )
     if settings.llm_backend == "vertexai" and not vertex_ai_disponivel():
         indisponiveis.append(
@@ -110,8 +133,9 @@ def health(
 def chat(
     requisicao: RequisicaoChat,
     request: Request,
+    response: Response,
     porta_dados: SellerDataPort = Depends(obter_porta_dados),
-    memoria: SessionMemoryPort = Depends(obter_porta_memoria),
+    sessao: SessionStorePort = Depends(obter_porta_sessao),
     llm: LLMPort | None = Depends(obter_porta_llm),
     renderer: RendererPort | None = Depends(obter_porta_renderer),
     x_sessao: str | None = Header(default=None, alias="X-Sessao"),
@@ -121,7 +145,7 @@ def chat(
     correlation_id = requisicao.correlation_id or request.headers.get(
         "X-Correlation-Id", str(uuid.uuid4())
     )
-    _, id_seller = _resolver_sessao(memoria, x_sessao, x_seller)
+    chave_sessao, id_seller = _resolver_sessao(sessao, x_sessao, x_seller)
 
     estado = executar(
         porta=porta_dados,
@@ -139,10 +163,16 @@ def chat(
         # global, que responde 500 sem vazar detalhe (D11).
         raise FalhaInterna(estado["erro"], correlation_id)
 
+    # A sessão é devolvida no corpo (cliente tipado) e no header (cliente
+    # HTTP genérico), para que o cliente continue o histórico no turno
+    # seguinte mesmo sem ter enviado ``X-Sessao`` (design D4 da change 006).
+    response.headers["X-Sessao"] = chave_sessao
+
     return RespostaChat(
         resposta=estado.get("resposta") or "",
         correlation_id=correlation_id,
         id_seller=id_seller,
+        sessao_id=chave_sessao,
         especialista=estado.get("especialista"),
         total_recomendacoes=len(estado.get("recomendacoes") or ()),
         card_png_base64=estado.get("card_png_base64"),
