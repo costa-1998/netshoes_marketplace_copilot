@@ -278,14 +278,24 @@ def _simular_preco(
     )
 
 
-def _linha_recomendacao(indice: int, recomendacao: Recomendacao) -> str:
-    """Linha do template determinístico, em pt-BR e com o impacto auditado."""
+def _descrever_recomendacao(recomendacao: Recomendacao) -> str:
+    """Descrição da recomendação, **sem** numeração.
+
+    A numeração é responsabilidade de quem apresenta (template ou redator).
+    Numerar aqui duplicaria o item em quem também numera — foi o bug do
+    ``1. 1. Repor estoque``.
+    """
     return (
-        f"{indice}. {ROTULO_ACAO.get(recomendacao.tipo.value, recomendacao.tipo.value)} — "
+        f"{ROTULO_ACAO.get(recomendacao.tipo.value, recomendacao.tipo.value)} — "
         f"SKU {recomendacao.sku_filho or recomendacao.sku_pai} "
         f"({ROTULO_GARGALO.get(recomendacao.gargalo.value, recomendacao.gargalo.value)}; "
         f"impacto estimado {formatar_moeda(recomendacao.impacto_financeiro_estimado)}/mês)"
     )
+
+
+def _linha_recomendacao(indice: int, recomendacao: Recomendacao) -> str:
+    """Linha numerada do template determinístico."""
+    return f"{indice}. {_descrever_recomendacao(recomendacao)}"
 
 
 def _nota_1p(registros: Iterable[PerformanceSKU]) -> str:
@@ -354,7 +364,7 @@ def _contexto_redacao(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> C
     return ContextoRedacao(
         nome_seller=getattr(seller, "nome_seller", None),
         kpis=kpis,
-        recomendacoes=tuple(_linha_recomendacao(i, r) for i, r in enumerate(top3, start=1)),
+        recomendacoes=tuple(_descrever_recomendacao(r) for r in top3),
         detalhe_preco=_detalhe_preco(estado.get("simulacao_preco")),
     )
 
