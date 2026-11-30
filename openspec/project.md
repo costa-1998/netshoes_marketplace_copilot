@@ -25,7 +25,13 @@ Construir um **Key Account Manager (KAM) Virtual** focado em sellers **Long Tail
   compartilhado entre instâncias). O `memory` não serve em produção porque o
   Cloud Run recicla instâncias.
 * **Empacotamento:** `Dockerfile` multi-stage com Chromium para Playwright,
-  porta 8080 e usuário não-root; deploy no Cloud Run por `deploy/deploy.sh`.
+  porta 8080 e usuário não-root; templates do card declarados em `artifacts` no
+  `pyproject.toml` (não por consequência do backend de build).
+* **Provisionamento e deploy:** `deploy/provision.sh` (idempotente, exige
+  `roles/owner`) cria APIs, banco Firestore, repositório e service account com
+  os papéis mínimos; `deploy/deploy.sh` (papéis de deploy) verifica a service
+  account antes de construir e publica no Cloud Run. O deploy só roda depois
+  do provisionamento.
 * **Qualidade e Testes:** `ruff` (linter/formatter) e `pytest` + `pytest-asyncio`.
 
 ---
