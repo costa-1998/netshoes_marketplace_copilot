@@ -1,0 +1,26 @@
+# O contexto de build não carrega o que já existe na imagem ou é local.
+.venv/
+.git/
+.github/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+*.pyo
+
+# Fixtures são geradas localmente e não são versionadas; a imagem não as usa
+# (em produção o backend é BigQuery).
+tests/fixtures/
+
+# Artefatos de planejamento e documentação não entram na imagem.
+openspec/
+docs/
+assets/
+
+.env
+.env.*
+!.env.example
+
+# Saídas locais de card e logs.
+*.png
+*.log

@@ -10,9 +10,9 @@ from kam_agent.adapters.factory import (
     build_llm_port,
     build_renderer_port,
     build_seller_data_port,
-    build_session_memory_port,
+    build_session_store_port,
 )
-from kam_agent.adapters.in_memory_session import InMemorySessionAdapter
+from kam_agent.adapters.memory_session_store import MemorySessionStore
 from kam_agent.adapters.mock_seller_data import CsvMockSellerAdapter
 from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter, VertexAIAdapter
 from kam_agent.config import Settings
@@ -29,13 +29,13 @@ def test_bigquery_resolve_adapter_bigquery() -> None:
 
 
 def test_memory_resolve_adapter_em_memoria() -> None:
-    porta = build_session_memory_port(Settings(memory_backend="memory"))
-    assert isinstance(porta, InMemorySessionAdapter)
+    porta = build_session_store_port(Settings(memory_backend="memory"))
+    assert isinstance(porta, MemorySessionStore)
 
 
 def test_ttl_propagado_para_memoria() -> None:
-    porta = build_session_memory_port(Settings(session_ttl_seconds=123))
-    assert isinstance(porta, InMemorySessionAdapter)
+    porta = build_session_store_port(Settings(session_ttl_seconds=123))
+    assert isinstance(porta, MemorySessionStore)
     assert porta._ttl == 123
 
 
@@ -49,7 +49,7 @@ def test_backend_desconhecido_falha() -> None:
 def test_memory_backend_desconhecido_falha() -> None:
     settings = Settings.model_construct(memory_backend="redis")
     with pytest.raises(ValueError):
-        build_session_memory_port(settings)
+        build_session_store_port(settings)
 
 
 def test_llm_mock_resolve_adapter_mock() -> None:
@@ -82,3 +82,25 @@ def test_renderer_backend_desconhecido_falha() -> None:
     with pytest.raises(ValueError) as exc:
         build_renderer_port(settings)
     assert "playwright" in str(exc.value)
+
+
+def test_firestore_resolve_adapter_remoto() -> None:
+    from kam_agent.adapters.firestore_session import FirestoreSessionStore
+
+    porta = build_session_store_port(Settings(memory_backend="firestore"))
+    assert isinstance(porta, FirestoreSessionStore)
+
+
+def test_firestore_recebe_colecao_e_ttl() -> None:
+    porta = build_session_store_port(
+        Settings(memory_backend="firestore", firestore_collection="minha", session_ttl_seconds=42)
+    )
+    assert porta._colecao == "minha"  # type: ignore[attr-defined]
+    assert porta._ttl == 42  # type: ignore[attr-defined]
+
+
+def test_memory_backend_invalido_lista_aceitos() -> None:
+    settings = Settings.model_construct(memory_backend="redis")
+    with pytest.raises(ValueError) as exc:
+        build_session_store_port(settings)
+    assert "memory" in str(exc.value) and "firestore" in str(exc.value)

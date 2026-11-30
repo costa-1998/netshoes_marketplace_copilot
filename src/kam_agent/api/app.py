@@ -8,6 +8,7 @@ import uuid
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from kam_agent.adapters.factory import build_session_store_port
 from kam_agent.api.dependencies import obter_settings
 from kam_agent.api.routes import router
 from kam_agent.config import Settings
@@ -29,6 +30,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="KAM Virtual — Netshoes Marketplace", version="0.1.0")
     app.state.settings = settings
+    # O armazenamento de sessão vive enquanto a aplicação vive. Criá-lo por
+    # requisição zeraria o histórico a cada turno (change 006).
+    app.state.sessao = build_session_store_port(settings)
     # A configuração resolvida na criação é a fonte de verdade do processo;
     # sem o override, as rotas leriam o cache global do ambiente.
     app.dependency_overrides[obter_settings] = lambda: settings

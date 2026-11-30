@@ -9,7 +9,7 @@ from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BackendDados = Literal["mock", "bigquery"]
-BackendMemoria = Literal["memory"]
+BackendMemoria = Literal["memory", "firestore"]
 BackendLLM = Literal["mock", "vertexai"]
 BackendRenderer = Literal["mock", "playwright"]
 
@@ -58,6 +58,8 @@ class Settings(BaseSettings):
 
     memory_backend: BackendMemoria = "memory"
     session_ttl_seconds: int = Field(default=86400, gt=0)
+    #: Coleção do Firestore para o modo ``MEMORY_BACKEND=firestore``.
+    firestore_collection: str = "sessoes"
 
     mock_data_path: Path = Path("tests/fixtures/seller_sku_sales.csv")
     mock_seller_master_path: Path = Path("tests/fixtures/seller_master.csv")

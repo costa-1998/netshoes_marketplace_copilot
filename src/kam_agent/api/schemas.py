@@ -31,11 +31,16 @@ class RespostaChat(BaseModel):
 
     ``card_png_base64`` é aditivo e opcional: ausência de card é ``None``, não
     erro (design D7). Nenhum campo da 001/002 muda de tipo ou obrigatoriedade.
+
+    ``sessao_id`` é aditivo (design D4 da change 006): identifica a sessão em
+    que a mensagem foi processada, para que o cliente continue o histórico no
+    turno seguinte mesmo sem ter enviado ``X-Sessao``.
     """
 
     resposta: str
     correlation_id: str
     id_seller: str
+    sessao_id: str = ""
     especialista: str | None = None
     total_recomendacoes: int = 0
     card_png_base64: str | None = None

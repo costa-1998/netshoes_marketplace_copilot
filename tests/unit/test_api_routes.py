@@ -7,9 +7,9 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
-from kam_agent.adapters.in_memory_session import InMemorySessionAdapter
+from kam_agent.adapters.memory_session_store import MemorySessionStore
 from kam_agent.api.app import create_app
-from kam_agent.api.dependencies import obter_porta_dados, obter_porta_memoria, obter_settings
+from kam_agent.api.dependencies import obter_porta_dados, obter_porta_sessao, obter_settings
 from kam_agent.config import Settings
 from kam_agent.ports.seller_data import DadosSeller
 
@@ -30,9 +30,9 @@ class _PortaFalsa:
 def cliente() -> TestClient:
     app = create_app(Settings(dw_backend="mock"))
     porta = _PortaFalsa()
-    memoria = InMemorySessionAdapter(ttl_segundos=600)
+    memoria = MemorySessionStore(ttl_segundos=600)
     app.dependency_overrides[obter_porta_dados] = lambda: porta
-    app.dependency_overrides[obter_porta_memoria] = lambda: memoria
+    app.dependency_overrides[obter_porta_sessao] = lambda: memoria
     app.dependency_overrides[obter_settings] = lambda: Settings(dw_backend="mock")
     return TestClient(app)
 
@@ -111,7 +111,7 @@ def _cliente(porta, renderer) -> TestClient:
 
     app = create_app(Settings(dw_backend="mock"))
     app.dependency_overrides[obter_porta_dados] = lambda: porta
-    app.dependency_overrides[obter_porta_memoria] = lambda: InMemorySessionAdapter(ttl_segundos=600)
+    app.dependency_overrides[obter_porta_sessao] = lambda: MemorySessionStore(ttl_segundos=600)
     app.dependency_overrides[obter_porta_renderer] = lambda: renderer
     app.dependency_overrides[obter_settings] = lambda: Settings(dw_backend="mock")
     return TestClient(app)
@@ -146,3 +146,57 @@ def test_backend_mock_devolve_card_nulo() -> None:
         "/chat", json={"mensagem": "diagnostico"}, headers={"X-Seller-Id": "10024"}
     ).json()
     assert corpo["card_png_base64"] is None
+
+
+# --- change 006: identificador de sessão na resposta (design D4) -----------
+
+
+def test_resposta_traz_sessao_id(cliente: TestClient) -> None:
+    corpo = cliente.post(
+        "/chat", json={"mensagem": "diagnostico"}, headers={"X-Seller-Id": "10024"}
+    ).json()
+    assert corpo["sessao_id"]
+
+
+def test_sessao_gerada_permite_continuar_sem_seller(cliente: TestClient) -> None:
+    """Regressão do problema que motivou a 006.
+
+    Sem ``X-Sessao`` no primeiro turno o servidor gerava um UUID que o cliente
+    nunca via; o turno 2 não tinha como referenciar a sessão. Agora o valor
+    devolvido serve para retomar o histórico sem reenviar ``X-Seller-Id``.
+    """
+    primeira = cliente.post(
+        "/chat", json={"mensagem": "diagnostico"}, headers={"X-Seller-Id": "10024"}
+    ).json()
+    segunda = cliente.post(
+        "/chat",
+        json={"mensagem": "e agora?"},
+        headers={"X-Sessao": primeira["sessao_id"]},
+    )
+    assert segunda.status_code == 200
+    assert segunda.json()["id_seller"] == "10024"
+    assert segunda.json()["sessao_id"] == primeira["sessao_id"]
+
+
+def test_sessao_enviada_e_ecoada(cliente: TestClient) -> None:
+    corpo = cliente.post(
+        "/chat",
+        json={"mensagem": "diagnostico"},
+        headers={"X-Seller-Id": "10024", "X-Sessao": "minha-sessao"},
+    ).json()
+    assert corpo["sessao_id"] == "minha-sessao"
+
+
+def test_header_x_sessao_igual_ao_corpo(cliente: TestClient) -> None:
+    resposta = cliente.post(
+        "/chat", json={"mensagem": "diagnostico"}, headers={"X-Seller-Id": "10024"}
+    )
+    assert resposta.headers["X-Sessao"] == resposta.json()["sessao_id"]
+
+
+def test_sessao_desconhecida_sem_seller_ainda_erra(cliente: TestClient) -> None:
+    """Criar sessão não inventa seller: o contrato da 001 é preservado."""
+    resposta = cliente.post(
+        "/chat", json={"mensagem": "diagnostico"}, headers={"X-Sessao": "nunca-vista"}
+    )
+    assert resposta.status_code == 422

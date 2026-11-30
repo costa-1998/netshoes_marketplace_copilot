@@ -136,3 +136,25 @@ def test_orquestrador_configuravel_por_ambiente(monkeypatch: pytest.MonkeyPatch)
     """O tier Pro continua possível onde estiver habilitado."""
     monkeypatch.setenv("LLM_MODEL_ORCHESTRATOR", "gemini-2.5-pro")
     assert Settings().llm_model_orchestrator == "gemini-2.5-pro"
+
+
+def test_memory_backend_aceita_firestore(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MEMORY_BACKEND", "firestore")
+    assert Settings().memory_backend == "firestore"
+
+
+def test_memory_backend_default_e_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MEMORY_BACKEND", raising=False)
+    assert Settings().memory_backend == "memory"
+
+
+def test_firestore_collection_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FIRESTORE_COLLECTION", raising=False)
+    assert Settings().firestore_collection == "sessoes"
+
+
+def test_memory_backend_invalido_lista_firestore(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MEMORY_BACKEND", "redis")
+    with pytest.raises(ValidationError) as exc:
+        Settings()
+    assert "firestore" in str(exc.value)

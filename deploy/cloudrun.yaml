@@ -1,0 +1,56 @@
+# Manifesto de deploy no Cloud Run (change 006, design D8).
+#
+# Este arquivo documenta a configuração do serviço. O deploy em si é feito por
+# `deploy/deploy.sh`, que usa `gcloud run deploy --source .` para construir a
+# imagem a partir do Dockerfile via Cloud Build.
+#
+# Variáveis marcadas com `sensitive` devem vir do ambiente ou de um Secret
+# Manager, nunca do repositório.
+
+service:
+  nome: kam-copiloto
+  regiao: us-central1
+  porta: 8080
+  # Uma instância no mínimo evita cold start de Chromium na primeira mensagem.
+  min_instancias: 1
+  max_instancias: 10
+  # Concorrência baixa: cada requisição abre um Chromium para gerar o card.
+  concorrencia: 8
+  memoria: 1Gi
+  cpu: "1"
+  timeout_segundos: 120
+  service_account: kam-copiloto@pdia0024.iam.gserviceaccount.com
+  permitir_nao_autenticado: true
+
+# Variáveis de ambiente do serviço. Segredos NÃO vão aqui.
+ambiente:
+  DW_BACKEND: bigquery
+  GCP_PROJECT_ID: pdia0024
+  GOOGLE_CLOUD_PROJECT: pdia0024
+  BQ_DATASET: netshoes_marketplace_copiloto
+  BQ_TABLE_MASTER: seller_master
+  BQ_TABLE_SALES: seller_sku_sales
+  BQ_LOCATION: US
+  LLM_BACKEND: vertexai
+  GCP_LOCATION: us-central1
+  LLM_MODEL_ORCHESTRATOR: gemini-2.5-flash
+  LLM_MODEL_SPECIALISTS: gemini-2.5-flash
+  RENDERER_BACKEND: playwright
+  # Em produção a sessão precisa sobreviver a restart e a múltiplas instâncias.
+  MEMORY_BACKEND: firestore
+  FIRESTORE_COLLECTION: sessoes
+  SESSION_TTL_SECONDS: "86400"
+
+# Permissões que a service account precisa no projeto.
+permissoes_necessarias:
+  - "roles/datastore.user"      # ler e escrever sessões no Firestore
+  - "roles/bigquery.dataViewer" # ler seller_master e seller_sku_sales
+  - "roles/bigquery.jobUser"    # executar consultas
+  - "roles/aiplatform.user"     # chamar o Vertex AI
+
+# Pré-requisitos antes do primeiro deploy:
+#   1. Criar a coleção `sessoes` no Firestore (modo nativo).
+#   2. Habilitar as APIs: run, cloudbuild, artifactregistry, firestore,
+#      bigquery, aiplatform.
+#   3. Conceder as permissões acima à service account.
+#   4. Rodar `deploy/deploy.sh`.
