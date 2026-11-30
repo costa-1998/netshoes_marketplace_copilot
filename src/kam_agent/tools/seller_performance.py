@@ -12,6 +12,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from kam_agent.domain.enums import TipoGargalo
+from kam_agent.domain.exceptions import SellerNaoEncontrado
 from kam_agent.domain.guardrails import classificar_gargalo
 from kam_agent.domain.models import PerformanceSKU
 from kam_agent.ports.seller_data import SellerDataPort
@@ -44,6 +45,20 @@ def resumir_performance(
     return porta.ler_performance(id_seller, data_inicio, data_fim).registros
 
 
+def verificar_seller_cadastrado(porta: SellerDataPort, estado: Mapping[str, Any]) -> None:
+    """Levanta ``SellerNaoEncontrado`` quando o seller não tem cadastro.
+
+    A porta devolve coleção vazia e ``None`` para seller inexistente — é o
+    contrato da spec ``seller-data``. A distinção entre "sem cadastro" e
+    "catálogo saudável" fica aqui, onde a ferramenta pode decidir (design D4).
+    Chamado apenas no fluxo que precisa dessa distinção; os consumidores que
+    toleram seller sem registros não são afetados.
+    """
+    id_seller = _seller_do_estado(estado)
+    if porta.ler_seller(id_seller) is None:
+        raise SellerNaoEncontrado(id_seller)
+
+
 def classificar_registros(
     registros: tuple[PerformanceSKU, ...],
 ) -> dict[TipoGargalo, list[PerformanceSKU]]:
@@ -65,4 +80,5 @@ __all__ = [
     "classificar_registros",
     "contar_nao_avaliaveis",
     "resumir_performance",
+    "verificar_seller_cadastrado",
 ]

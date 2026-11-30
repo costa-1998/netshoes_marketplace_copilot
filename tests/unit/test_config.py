@@ -76,3 +76,45 @@ def test_renderer_backend_invalido_lista_aceitos(monkeypatch: pytest.MonkeyPatch
         Settings()
     mensagem = str(exc.value)
     assert "mock" in mensagem and "playwright" in mensagem
+
+
+def test_defaults_do_bigquery_apontam_para_ambiente_provisionado(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    variaveis = (
+        "GCP_PROJECT_ID",
+        "BQ_PROJECT_ID",
+        "BQ_DATASET",
+        "BQ_TABLE_MASTER",
+        "BQ_TABLE_SALES",
+    )
+    for var in variaveis:
+        monkeypatch.delenv(var, raising=False)
+    settings = Settings()
+    assert settings.gcp_project_id == "pdia0024"
+    assert settings.bq_dataset == "netshoes_marketplace_copiloto"
+    assert settings.bq_table_master == "seller_master"
+    assert settings.bq_table_sales == "seller_sku_sales"
+
+
+def test_gcp_project_id_aceita_nome_novo(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GCP_PROJECT_ID", "projeto-novo")
+    monkeypatch.delenv("BQ_PROJECT_ID", raising=False)
+    assert Settings().gcp_project_id == "projeto-novo"
+
+
+def test_gcp_project_id_aceita_alias_legado(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``.env`` existentes usam BQ_PROJECT_ID; o alias evita quebra (design D2)."""
+    monkeypatch.delenv("GCP_PROJECT_ID", raising=False)
+    monkeypatch.setenv("BQ_PROJECT_ID", "projeto-legado")
+    assert Settings().gcp_project_id == "projeto-legado"
+
+
+def test_bq_view_child_sku_nao_existe_mais(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BQ_VIEW_CHILD_SKU", raising=False)
+    assert not hasattr(Settings(), "bq_view_child_sku")
+
+
+def test_dw_backend_default_seguro_para_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DW_BACKEND", raising=False)
+    assert Settings().dw_backend == "bigquery"

@@ -8,7 +8,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, Header, Request
 
-from kam_agent.adapters.bigquery_seller_data import BigQuerySellerAdapter
+from kam_agent.adapters.bigquery_adapter import bigquery_disponivel
 from kam_agent.adapters.card_renderer import chromium_disponivel
 from kam_agent.adapters.vertex_ai_adapter import vertex_ai_disponivel
 from kam_agent.agents.graph import executar
@@ -67,10 +67,15 @@ def _dependencias_indisponiveis(
     settings: Settings,
     porta_dados: SellerDataPort,
 ) -> list[str]:
-    """Dependências selecionadas que não estão operacionais (design D8)."""
+    """Dependências selecionadas que não estão operacionais (design D8/D6)."""
     indisponiveis: list[str] = []
-    if isinstance(porta_dados, BigQuerySellerAdapter):
-        indisponiveis.append("dw_backend=bigquery (BigQuerySellerAdapter não implementado)")
+    if settings.dw_backend == "bigquery":
+        ok, motivo = bigquery_disponivel(settings)
+        if not ok:
+            indisponiveis.append(
+                f"dw_backend=bigquery ({motivo}; verifique 'gcloud auth "
+                "application-default login' e o acesso ao dataset)"
+            )
     if settings.llm_backend == "vertexai" and not vertex_ai_disponivel():
         indisponiveis.append(
             "llm_backend=vertexai (Application Default Credentials ausente; "

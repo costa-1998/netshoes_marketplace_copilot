@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BackendDados = Literal["mock", "bigquery"]
@@ -39,9 +39,15 @@ class Settings(BaseSettings):
     renderer_backend: BackendRenderer = "mock"
 
     dw_backend: BackendDados = "bigquery"
-    bq_project_id: str = "pdia0024"
-    bq_dataset: str = "netshoes_kam_analytics"
-    bq_view_child_sku: str = "vw_seller_performance_child_sku"
+    #: Projeto do GCP. Aceita o nome antigo ``BQ_PROJECT_ID`` no ambiente para
+    #: não quebrar ``.env`` existentes (design D2).
+    gcp_project_id: str = Field(
+        default="pdia0024",
+        validation_alias=AliasChoices("GCP_PROJECT_ID", "BQ_PROJECT_ID"),
+    )
+    bq_dataset: str = "netshoes_marketplace_copiloto"
+    bq_table_master: str = "seller_master"
+    bq_table_sales: str = "seller_sku_sales"
     bq_location: str = "US"
 
     memory_backend: BackendMemoria = "memory"

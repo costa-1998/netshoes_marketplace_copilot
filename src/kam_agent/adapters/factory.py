@@ -5,7 +5,7 @@ As rotas nunca instanciam adapter diretamente.
 
 from __future__ import annotations
 
-from kam_agent.adapters.bigquery_seller_data import BigQuerySellerAdapter
+from kam_agent.adapters.bigquery_adapter import BigQuerySellerAdapter
 from kam_agent.adapters.card_renderer import MockRenderer, PlaywrightCardRenderer
 from kam_agent.adapters.in_memory_session import InMemorySessionAdapter
 from kam_agent.adapters.mock_seller_data import CsvMockSellerAdapter
@@ -26,9 +26,11 @@ def build_seller_data_port(settings: Settings) -> SellerDataPort:
         )
     if settings.dw_backend == "bigquery":
         return BigQuerySellerAdapter(
-            project_id=settings.bq_project_id,
+            project_id=settings.gcp_project_id,
             dataset=settings.bq_dataset,
-            view=settings.bq_view_child_sku,
+            tabela_master=settings.bq_table_master,
+            tabela_sales=settings.bq_table_sales,
+            localizacao=settings.bq_location,
         )
     raise ValueError(
         f"DW_BACKEND inválido: {settings.dw_backend!r}. Valores aceitos: 'mock', 'bigquery'."

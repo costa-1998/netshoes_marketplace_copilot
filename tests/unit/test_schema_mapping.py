@@ -14,7 +14,7 @@ from kam_agent.adapters.schema_mapping import (
 
 def test_toda_entrada_tem_origem_valida() -> None:
     for entrada in MAPEAMENTO:
-        assert entrada.origem in {"fixture", "view"}
+        assert entrada.origem in {"fixture", "bigquery", "view"}
 
 
 def test_toda_entrada_tem_coluna_ou_derivacao() -> None:
@@ -64,3 +64,50 @@ def test_conversao_fixture_traduz_linha_completa() -> None:
     assert convertidos["tem_1p"] is False
     assert convertidos["buybox_win_rate"] == pytest.approx(0.88)
     assert convertidos["sku_filho"] == "F1"
+
+
+# --- Origem bigquery (change 004, design D1) --------------------------------
+
+
+def test_bigquery_cobre_os_mesmos_campos_que_a_fixture() -> None:
+    """As tabelas provisionadas usam os mesmos nomes de coluna do CSV."""
+    campos_fixture = {e.campo for e in entradas_por_origem("fixture")}
+    campos_bigquery = {e.campo for e in entradas_por_origem("bigquery")}
+    assert campos_bigquery == campos_fixture
+
+
+def test_bigquery_usa_as_mesmas_colunas_que_a_fixture() -> None:
+    colunas_fixture = {e.coluna for e in entradas_por_origem("fixture")}
+    colunas_bigquery = {e.coluna for e in entradas_por_origem("bigquery")}
+    assert colunas_bigquery == colunas_fixture
+
+
+def test_bigquery_nao_carrega_derivacao_da_view() -> None:
+    """``winner_avg_price`` vem da coluna na fixture; a derivação é só da view."""
+    for entrada in entradas_por_origem("bigquery"):
+        if entrada.campo == "winner_avg_price":
+            assert entrada.coluna == "winner_avg_price"
+            assert entrada.derivacao is None
+
+
+def test_conversao_bigquery_igual_a_da_fixture() -> None:
+    linha = {
+        "data": "2026-11-14",
+        "id_seller": "10024",
+        "sku_pai": "C79-1588-010",
+        "sku_filho": "C79-1588-010-38",
+        "nome_produto": "Tênis MJ2000",
+        "categoria_curva": "A",
+        "receita_faturada": "2099.4",
+        "preco_1p": "",
+        "tem_1p": "false",
+        "cobertura": "0.6",
+    }
+    assert converter_registro(linha, "bigquery") == converter_registro(linha, "fixture")
+
+
+def test_bigquery_preserva_semantica_de_zero_por_coluna() -> None:
+    """Zero com significado de valor continua zero; vazio vira ausência."""
+    convertidos = converter_registro({"receita_faturada": "0", "preco_1p": ""}, "bigquery")
+    assert convertidos["receita_faturada"] == 0.0
+    assert convertidos["preco_1p"] is None

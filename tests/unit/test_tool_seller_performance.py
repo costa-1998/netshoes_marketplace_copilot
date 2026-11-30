@@ -61,3 +61,60 @@ def test_janela_padrao_de_trinta_dias() -> None:
     resumir_performance(porta, {"id_seller": "10024"}, date(2026, 11, 27))
     _, inicio, fim = porta.chamadas[0]
     assert (fim - inicio).days == 30
+
+
+# --- Seller sem cadastro (change 004, design D4) ---------------------------
+
+
+class _PortaSemCadastro:
+    """Seller com registros mas sem linha no master."""
+
+    def __init__(self, registros=()) -> None:
+        self._registros = registros
+
+    def ler_performance(self, id_seller, data_inicio, data_fim):
+        from kam_agent.ports.seller_data import DadosSeller
+
+        return DadosSeller(seller=None, registros=self._registros)
+
+    def ler_seller(self, id_seller):
+        return None
+
+
+class _PortaComCadastroSemRegistros:
+    def ler_performance(self, id_seller, data_inicio, data_fim):
+        from kam_agent.ports.seller_data import DadosSeller
+
+        return DadosSeller(seller=_seller(), registros=())
+
+    def ler_seller(self, id_seller):
+        return _seller()
+
+
+def _seller():
+    from kam_agent.domain.models import SellerMaster
+
+    return SellerMaster(id_seller="10024", nome_seller="Mary Jane Calçados")
+
+
+def test_verificar_seller_cadastrado_levanta_quando_ausente() -> None:
+    from kam_agent.domain.exceptions import SellerNaoEncontrado
+    from kam_agent.tools.seller_performance import verificar_seller_cadastrado
+
+    with pytest.raises(SellerNaoEncontrado):
+        verificar_seller_cadastrado(_PortaSemCadastro(), {"id_seller": "10024"})
+
+
+def test_verificar_seller_cadastrado_aceita_seller_sem_registros() -> None:
+    """Catálogo vazio não é seller inexistente."""
+    from kam_agent.tools.seller_performance import verificar_seller_cadastrado
+
+    verificar_seller_cadastrado(_PortaComCadastroSemRegistros(), {"id_seller": "10024"})
+
+
+def test_resumir_performance_nao_levanta_para_seller_sem_cadastro() -> None:
+    """A ferramenta de resumo preserva o contrato tolerante da porta."""
+    from kam_agent.tools.seller_performance import resumir_performance
+
+    resultado = resumir_performance(_PortaSemCadastro(), {"id_seller": "10024"}, date(2026, 11, 27))
+    assert resultado == ()

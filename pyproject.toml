@@ -51,3 +51,6 @@ select = ["E", "F", "I", "B", "UP"]
 pythonpath = ["src"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = [
+    "integration: exige credencial GCP (ADC); auto-pulado quando ausente",
+]
