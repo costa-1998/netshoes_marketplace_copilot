@@ -226,3 +226,31 @@ def test_redacao_do_mock_nao_introduz_numero_inventado(mensagem: str) -> None:
 def test_no_especialista_ignora_llm_ausente() -> None:
     resultado = no_especialista(_estado(), _PortaFalsa((_registro(),)), BASE)
     assert len(resultado["recomendacoes"]) == 1
+
+
+def test_redacao_do_mock_nao_duplica_numeracao() -> None:
+    """O contexto já é numerado pelo template; numerar de novo gerava '1. 1. ...'."""
+    from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter
+
+    estado = executar(
+        _PortaFalsa((_registro(),)),
+        "10024",
+        "diagnostico",
+        "c1",
+        BASE,
+        llm=MockLLMAdapter(),
+    )
+    resposta = estado.get("resposta") or ""
+    assert "1. 1." not in resposta
+    assert "2. 2." not in resposta
+    assert resposta.count("1. ") == 1
+
+
+def test_contexto_recebe_descricao_sem_numeracao() -> None:
+    """A numeração é do apresentador, não do contexto auditado."""
+    llm = _LLMFixo(texto="ok")
+    estado = _estado(llm=llm)
+    no_consolidar({**estado, "recomendacoes": _top3()})
+    contexto = llm.contextos[0]
+    assert contexto.recomendacoes
+    assert not contexto.recomendacoes[0].startswith("1.")

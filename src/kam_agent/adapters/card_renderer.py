@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 
 from kam_agent.apresentacao import (
@@ -25,6 +26,16 @@ NOME_TEMPLATE = "recommendation_card.html"
 #: Largura do layout, otimizada para leitura em tela móvel (design D6).
 LARGURA_CARD_PX = 600
 ESCALA_DISPOSITIVO = 2
+#: Altura inicial do viewport; o card é recortado à altura real do conteúdo.
+ALTURA_MINIMA_PX = 200
+
+#: Altura real do conteúdo renderizado, para evitar faixa vazia no rodapé.
+_ALTURA_CONTEUDO_JS = (
+    "Math.max("
+    "document.body.scrollHeight, document.body.offsetHeight, "
+    "document.documentElement.scrollHeight, document.documentElement.offsetHeight"
+    ")"
+)
 
 #: Cor por severidade — a mesma do card, para o badge e a borda lateral.
 COR_POR_SEVERIDADE: dict[str, str] = {
@@ -141,10 +152,15 @@ class PlaywrightCardRenderer:
             with sync_playwright() as p:
                 navegador = p.chromium.launch()
                 pagina = navegador.new_page(
-                    viewport={"width": LARGURA_CARD_PX, "height": 900},
+                    viewport={"width": LARGURA_CARD_PX, "height": ALTURA_MINIMA_PX},
                     device_scale_factor=ESCALA_DISPOSITIVO,
                 )
                 pagina.set_content(html, wait_until="load")
+                # ``full_page=True`` nunca produz menos que o viewport, então um
+                # viewport alto deixaria faixa vazia no rodapé. Ajustar à altura
+                # real do conteúdo mantém o card colado no texto.
+                altura = max(ALTURA_MINIMA_PX, math.ceil(pagina.evaluate(_ALTURA_CONTEUDO_JS)))
+                pagina.set_viewport_size({"width": LARGURA_CARD_PX, "height": altura})
                 imagem = pagina.screenshot(full_page=True, type="png")
                 navegador.close()
                 return imagem
