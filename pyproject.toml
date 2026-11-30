@@ -26,6 +26,9 @@ dev = [
     "pytest-asyncio>=0.24.0",
     "httpx>=0.27.0",
     "ruff>=0.7.0",
+    # Necessário para tests/unit/test_packaging.py construir o wheel com
+    # --no-build-isolation (sem rede e sem baixar o backend a cada execução).
+    "hatchling>=1.25.0",
 ]
 
 [build-system]
@@ -34,6 +37,15 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/kam_agent"]
+# Declaração explícita dos templates do card (change 007, design D4).
+#
+# `artifacts`, não `force-include`: o pacote já é varrido por inteiro, então
+# `force-include` adicionaria o mesmo arquivo duas vezes no wheel (erro
+# "A second file is being added to the wheel archive at the same path").
+# `artifacts` marca os arquivos como parte do pacote e ainda os exclui do
+# filtro de VCS — que é o que garante a inclusão quando o build não roda sobre
+# um checkout git.
+artifacts = ["src/kam_agent/templates/*.html"]
 
 [tool.ruff]
 line-length = 100

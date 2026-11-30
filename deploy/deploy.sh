@@ -32,6 +32,16 @@ if [[ ! -f Dockerfile ]]; then
     exit 1
 fi
 
+# Pré-checagem (design D3 da change 007): falhar em 2 segundos com a causa
+# nomeada, em vez de no meio do Cloud Build com erro que não aponta para nada.
+echo "==> verificando service account ${CONTA}"
+if ! gcloud iam service-accounts describe "${CONTA}" --project "${PROJECT_ID}" >/dev/null 2>&1; then
+    echo "erro: service account ${CONTA} não existe ou não é acessível." >&2
+    echo "      provisione o ambiente primeiro:" >&2
+    echo "        GCP_PROJECT_ID=${PROJECT_ID} deploy/provision.sh" >&2
+    exit 1
+fi
+
 echo "==> projeto=${PROJECT_ID} região=${REGIAO} serviço=${SERVICO}"
 
 # `--source .` faz o build com o Dockerfile do repositório.

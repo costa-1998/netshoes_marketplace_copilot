@@ -209,19 +209,38 @@ docker run --rm -p 8080:8080 \
 curl -s http://127.0.0.1:8080/health
 ```
 
-Deploy:
+Deploy em dois passos, com responsabilidades e permissões distintas:
 
 ```bash
-# 1. Criar a coleção `sessoes` no Firestore e conceder roles/datastore.user
-#    à service account do serviço.
-# 2. Habilitar as APIs: run, cloudbuild, artifactregistry, firestore, bigquery, aiplatform.
+# 1. Provisionar o ambiente (uma vez por projeto). Exige roles/owner.
+deploy/provision.sh --operator-email pessoa@empresa.com
+
+# 2. Deploy. Exige apenas os papéis de deploy.
 deploy/deploy.sh
 ```
 
-`deploy/cloudrun.yaml` documenta cada variável, os limites e as permissões necessárias.
-`deploy/deploy.sh` usa `gcloud run deploy --source .`, que constrói a imagem a partir do
-`Dockerfile` via Cloud Build, e verifica o `/health` ao final — falhando cedo em vez de deixar
-o problema aparecer na primeira mensagem de um seller.
+**`deploy/provision.sh`** é idempotente — pode rodar quantas vezes for preciso. Ele habilita
+as 6 APIs (`run`, `cloudbuild`, `artifactregistry`, `firestore`, `bigquery`, `aiplatform`),
+cria o banco Firestore Native `(default)` em `us-central1`, o repositório do Artifact Registry
+e a service account `kam-copiloto@<projeto>.iam.gserviceaccount.com` com os papéis mínimos
+(`datastore.user`, `bigquery.dataViewer`, `bigquery.jobUser`, `aiplatform.user`). Com
+`--operator-email`, concede a essa pessoa os papéis de deploy (`run.admin`,
+`cloudbuild.builds.editor`, `iam.serviceAccountUser`, `artifactregistry.writer`,
+`datastore.user`).
+
+| Variável | Default | Para quê |
+| :--- | :--- | :--- |
+| `GCP_PROJECT_ID` | `pdia0024` | Projeto dos recursos |
+| `GCP_REGION` | `us-central1` | Região do banco e do repositório |
+| `SERVICE_ACCOUNT_NAME` | `kam-copiloto` | Nome da service account |
+
+**`deploy/deploy.sh`** verifica antes de tudo se a service account existe, e aborta com a
+instrução de rodar `provision.sh` quando não existe — falhando em segundos em vez de no meio
+do Cloud Build. Depois usa `gcloud run deploy --source .`, que constrói a imagem a partir do
+`Dockerfile` via Cloud Build, e valida o `/health` ao final.
+
+`deploy/cloudrun.yaml` documenta cada variável de ambiente, os limites de recurso e as
+permissões necessárias.
 
 ## Rodar os testes
 

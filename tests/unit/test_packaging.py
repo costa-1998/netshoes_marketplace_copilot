@@ -1,0 +1,104 @@
+"""O template do card está no pacote por declaração (change 007, design D4).
+
+Este teste existe porque o `recommendation_card.html` já entrava no wheel — mas
+por consequência do hatchling varrer o pacote, não por declaração. Enquanto
+nada excluísse o arquivo, a diferença era invisível.
+
+O caso que separa "funciona" de "está garantido" é o de exclusão por VCS: com
+uma regra que ignora `*.html`, o hatchling deixa o arquivo de fora — a menos
+que ele esteja declarado em `artifacts`. É esse cenário que o teste reproduz,
+porque é o único em que a declaração tem efeito observável.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+RAIZ = Path(__file__).resolve().parents[2]
+TEMPLATE = "kam_agent/templates/recommendation_card.html"
+
+
+def _construir_wheel(origem: Path, destino: Path) -> Path:
+    """Constrói o wheel sem resolver dependências nem isolar o build (rápido)."""
+    resultado = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "wheel",
+            "--no-deps",
+            "--no-build-isolation",
+            "-w",
+            str(destino),
+            ".",
+        ],
+        cwd=origem,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if resultado.returncode != 0:
+        raise AssertionError(
+            f"falha ao construir o wheel:\nstdout:\n{resultado.stdout}\nstderr:\n{resultado.stderr}"
+        )
+    wheels = list(destino.glob("*.whl"))
+    assert wheels, "nenhum wheel foi produzido"
+    return wheels[0]
+
+
+def _projeto_com_exclusao_de_html(destino: Path) -> Path:
+    """Cópia mínima do projeto cujo VCS ignora ``*.html``.
+
+    Reproduz o cenário em que a inclusão depende da declaração: sem ela, o
+    hatchling respeita a exclusão e o template fica fora do wheel.
+    """
+    copia = destino / "projeto"
+    copia.mkdir()
+    for nome in ("pyproject.toml", "README.md"):
+        shutil.copy(RAIZ / nome, copia / nome)
+    shutil.copytree(RAIZ / "src", copia / "src")
+    subprocess.run(["git", "init", "-q"], cwd=copia, check=True)
+    (copia / ".gitignore").write_text("*.html\n", encoding="utf-8")
+    return copia
+
+
+def test_wheel_inclui_template_do_card(tmp_path: Path) -> None:
+    wheel = _construir_wheel(RAIZ, tmp_path)
+    assert TEMPLATE in zipfile.ZipFile(wheel).namelist(), (
+        f"{TEMPLATE} não está no wheel. Verifique `artifacts` em "
+        "[tool.hatch.build.targets.wheel] do pyproject.toml."
+    )
+
+
+def test_declaracao_vence_exclusao_por_vcs(tmp_path: Path) -> None:
+    """A garantia tem de vir da declaração, não do comportamento do backend.
+
+    Sem `artifacts`, uma regra de VCS que ignora ``*.html`` remove o template
+    do pacote — e a aplicação continuaria respondendo texto, com o card
+    sumindo em silêncio.
+    """
+    if shutil.which("git") is None:  # pragma: no cover - depende do ambiente
+        import pytest
+
+        pytest.skip("git ausente; o cenário depende de regra de VCS")
+
+    copia = _projeto_com_exclusao_de_html(tmp_path)
+    wheel = _construir_wheel(copia, tmp_path / "saida")
+    assert TEMPLATE in zipfile.ZipFile(wheel).namelist(), (
+        "o template sumiu do wheel quando o VCS o ignora: a declaração "
+        "`artifacts` em [tool.hatch.build.targets.wheel] não está valendo"
+    )
+
+
+def test_declaracao_de_templates_esta_no_pyproject() -> None:
+    pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
+    assert "artifacts" in pyproject
+    assert "templates" in pyproject
+
+
+def test_template_existe_no_repositorio() -> None:
+    assert (RAIZ / "src" / "kam_agent" / "templates" / "recommendation_card.html").is_file()
