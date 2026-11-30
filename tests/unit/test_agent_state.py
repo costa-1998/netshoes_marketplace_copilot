@@ -26,3 +26,24 @@ def test_campos_obrigatorios_declarados() -> None:
 def test_mensagem_obrigatoria() -> None:
     estado: EstadoAgente = {"id_seller": "1", "mensagem": "", "correlation_id": "c"}
     assert validar_estado(estado) == ["mensagem"]
+
+
+def test_campos_novos_sao_opcionais() -> None:
+    """``llm``, ``renderer`` e ``card_png_base64`` não entram no estado mínimo."""
+    estado: EstadoAgente = {"id_seller": "1", "mensagem": "oi", "correlation_id": "c"}
+    assert "llm" not in estado
+    assert "renderer" not in estado
+    assert "card_png_base64" not in estado
+    assert validar_estado(estado) == []
+
+
+def test_estado_aceita_portas_e_card() -> None:
+    estado: EstadoAgente = {
+        "id_seller": "1",
+        "mensagem": "oi",
+        "correlation_id": "c",
+        "llm": None,
+        "renderer": None,
+        "card_png_base64": "aGk=",
+    }
+    assert estado["card_png_base64"] == "aGk="

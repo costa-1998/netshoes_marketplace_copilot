@@ -1,0 +1,168 @@
+"""Renderizadores de card: view model, Jinja2 e Playwright (design D4–D6)."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from kam_agent.apresentacao import (
+    ROTULO_ACAO,
+    ROTULO_GARGALO,
+    conversao_agregada,
+    formatar_moeda,
+    formatar_percentual,
+    gmv_agregado,
+    rentabilidade_agregada,
+)
+from kam_agent.ports.renderer_port import CardViewModel, RecomendacaoCard
+
+logger = logging.getLogger(__name__)
+
+#: Diretório dos templates do card.
+DIRETORIO_TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
+NOME_TEMPLATE = "recommendation_card.html"
+
+#: Largura do layout, otimizada para leitura em tela móvel (design D6).
+LARGURA_CARD_PX = 600
+ESCALA_DISPOSITIVO = 2
+
+#: Cor por severidade — a mesma do card, para o badge e a borda lateral.
+COR_POR_SEVERIDADE: dict[str, str] = {
+    "critica": "#d92d20",
+    "alta": "#dc6803",
+    "media": "#b54708",
+    "baixa": "#067647",
+    "nao_avaliavel": "#98a2b3",
+}
+
+_ROTULO_GARGALO = ROTULO_GARGALO
+_ROTULO_ACAO = ROTULO_ACAO
+_moeda = formatar_moeda
+_percentual = formatar_percentual
+
+
+def montar_view_model(estado: dict) -> CardViewModel | None:
+    """Achata o estado auditado em um view model de exibição (design D5).
+
+    Não calcula negócio: apenas formata o que já veio consolidado. Devolve
+    ``None`` quando não há recomendações.
+    """
+    recomendacoes = estado.get("recomendacoes") or ()
+    if not recomendacoes:
+        return None
+
+    seller = estado.get("seller")
+    consolidados = estado.get("consolidados") or ()
+
+    cards = tuple(
+        RecomendacaoCard(
+            severidade=_rotulo_severidade(rec, estado),
+            cor_severidade=_cor_severidade(rec, estado),
+            sku_filho=rec.sku_filho or rec.sku_pai,
+            gargalo=_ROTULO_GARGALO.get(rec.gargalo.value, rec.gargalo.value),
+            acao=_ROTULO_ACAO.get(rec.tipo.value, rec.tipo.value),
+            impacto_formatado=_moeda(rec.impacto_financeiro_estimado),
+        )
+        for rec in recomendacoes
+    )
+
+    return CardViewModel(
+        nome_seller=getattr(seller, "nome_seller", None) or (estado.get("id_seller") or "Seller"),
+        reputacao=(
+            f"{seller.nota_reputacao:.1f}"
+            if seller is not None and getattr(seller, "nota_reputacao", None) is not None
+            else None
+        ),
+        gmv_formatado=_moeda(gmv_agregado(consolidados)),
+        conversao_formatada=_percentual(conversao_agregada(consolidados)),
+        rentabilidade_formatada=_percentual(rentabilidade_agregada(consolidados)),
+        recomendacoes=cards,
+    )
+
+
+def _severidade_da_rec(rec, estado: dict) -> str:
+    """Busca a severidade do diagnóstico correspondente à recomendação."""
+    for diagnostico in estado.get("diagnosticos") or ():
+        if diagnostico.sku_filho == rec.sku_filho and diagnostico.sku_pai == rec.sku_pai:
+            return diagnostico.severidade.value
+    return "nao_avaliavel"
+
+
+def _rotulo_severidade(rec, estado: dict) -> str:
+    return _severidade_da_rec(rec, estado).upper()
+
+
+def _cor_severidade(rec, estado: dict) -> str:
+    padrao = COR_POR_SEVERIDADE["nao_avaliavel"]
+    return COR_POR_SEVERIDADE.get(_severidade_da_rec(rec, estado), padrao)
+
+
+def _ambiente_jinja():
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+    return Environment(
+        loader=FileSystemLoader(str(DIRETORIO_TEMPLATES)),
+        autoescape=select_autoescape(["html"]),
+    )
+
+
+def renderizar_html(view_model: CardViewModel) -> str:
+    """Renderiza o HTML do card via Jinja2 (sem navegador)."""
+    template = _ambiente_jinja().get_template(NOME_TEMPLATE)
+    return template.render(**view_model.model_dump())
+
+
+class JinjaCardRenderer:
+    """Renderer que devolve apenas o HTML — útil para teste e depuração."""
+
+    def renderizar(self, view_model: CardViewModel) -> bytes | None:
+        return renderizar_html(view_model).encode("utf-8")
+
+
+class MockRenderer:
+    """Renderer local: não gera imagem (design D6)."""
+
+    def renderizar(self, view_model: CardViewModel) -> bytes | None:
+        return None
+
+
+class PlaywrightCardRenderer:
+    """Renderer que gera PNG via Chromium headless (design D6)."""
+
+    def renderizar(self, view_model: CardViewModel) -> bytes | None:
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:  # pragma: no cover - depende do ambiente
+            logger.warning("Playwright indisponível; card não será gerado.")
+            return None
+
+        try:
+            html = renderizar_html(view_model)
+            with sync_playwright() as p:
+                navegador = p.chromium.launch()
+                pagina = navegador.new_page(
+                    viewport={"width": LARGURA_CARD_PX, "height": 900},
+                    device_scale_factor=ESCALA_DISPOSITIVO,
+                )
+                pagina.set_content(html, wait_until="load")
+                imagem = pagina.screenshot(full_page=True, type="png")
+                navegador.close()
+                return imagem
+        except Exception:  # noqa: BLE001 - falha de render não quebra a resposta
+            logger.exception("Falha ao gerar o card PNG; a resposta textual segue.")
+            return None
+
+
+def chromium_disponivel() -> bool:
+    """True quando o Chromium do Playwright pode ser lançado (para o health)."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return False
+    try:
+        with sync_playwright() as p:
+            navegador = p.chromium.launch()
+            navegador.close()
+            return True
+    except Exception:  # noqa: BLE001 - qualquer falha significa indisponível
+        return False

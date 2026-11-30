@@ -64,6 +64,51 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 Com `DW_BACKEND=bigquery`, o `/health` responde `status: degradado` nomeando o adapter
 BigQuery, que é um stub explícito nesta change e levanta `NotImplementedError`.
 
+## Backends de LLM e de renderização
+
+Dois backends são escolhidos por variável de ambiente, ambos com default `mock` para rodar
+offline (é o que o CI usa):
+
+| Variável | Valores | Default | O que exige |
+| :--- | :--- | :--- | :--- |
+| `LLM_BACKEND` | `mock`, `vertexai` | `mock` | `mock`: nada. `vertexai`: Application Default Credentials e `GOOGLE_CLOUD_PROJECT`. |
+| `RENDERER_BACKEND` | `mock`, `playwright` | `mock` | `mock`: nada (não gera imagem). `playwright`: Chromium instalado. |
+
+- **`LLM_BACKEND=mock`** interpreta a mensagem pelo roteador determinístico e redige por
+  template. Não abre socket. O comportamento é idêntico ao da change 002.
+- **`LLM_BACKEND=vertexai`** usa `gemini-2.5-pro` para interpretar e `gemini-2.5-flash` para
+  redigir, via Structured Output. O modelo escolhe a intenção e a ferramenta; **números,
+  guardrails e o Top 3 vêm sempre das ferramentas determinísticas**. A redação é descartada se
+  citar número fora do conjunto auditado.
+- **`RENDERER_BACKEND=mock`** devolve `card_png_base64: null` — sem Chromium, sem PNG.
+- **`RENDERER_BACKEND=playwright`** gera o card PNG de 600px com Chromium headless.
+
+Instalar o Chromium (só uma vez por máquina):
+
+```bash
+.venv/bin/playwright install chromium
+```
+
+Trocar os backends:
+
+```bash
+# LLM remoto, card local
+LLM_BACKEND=vertexai RENDERER_BACKEND=mock .venv/bin/uvicorn kam_agent.api.app:app
+
+# Card real: exige Chromium instalado
+RENDERER_BACKEND=playwright .venv/bin/uvicorn kam_agent.api.app:app
+```
+
+O `GET /health` reporta `llm_backend` e `renderer_backend` e nomeia a dependência
+indisponível quando o backend remoto não pode ser inicializado — por exemplo
+`renderer_backend=playwright (Chromium ausente; rode 'playwright install chromium')` ou
+`llm_backend=vertexai (Application Default Credentials ausente; ...)`. A resposta textual do
+`/chat` continua operante nesses casos.
+
+Com `RENDERER_BACKEND=playwright` e Chromium presente, o `POST /chat` inclui
+`card_png_base64` (PNG em base64) quando há recomendações. Sem recomendações, ou com o
+renderer `mock`, o campo é `null`.
+
 ## Rodar os testes
 
 ```bash
@@ -114,13 +159,17 @@ for d in diagnosticar_catalogo_do_seller(porta, {'id_seller': '10024'}, date(202
 ```
 src/kam_agent/
 ├── config.py        # Settings (pydantic-settings), backends validados
+├── apresentacao.py  # formatação pt-BR e KPIs agregados (card e redação)
 ├── domain/          # enums, modelos Pydantic, guardrails puros, exceções,
 │                    # aggregation (consolidação), diagnostic_engine, price_simulation
-├── ports/           # SellerDataPort, SessionMemoryPort (Protocol)
-├── adapters/        # schema_mapping, mock CSV, BigQuery stub, memória, factory
+├── ports/           # SellerDataPort, SessionMemoryPort, LLMPort, RendererPort
+├── adapters/        # schema_mapping, mock CSV, BigQuery stub, memória, factory,
+│                    # vertex_ai_adapter (+ mock), llm_validation, card_renderer
+├── templates/       # recommendation_card.html (card de 600px)
 ├── tools/           # ferramentas determinísticas (seller do estado, não do prompt):
 │                    # seller_performance, gargalo, diagnostico, simulador
-├── agents/          # estado, roteador, grafo LangGraph
+├── agents/          # estado, roteador, grafo LangGraph (validar→rotear→especialista→
+│                    # consolidar→renderizar)
 └── api/             # schemas, dependências, rotas, app
 ```
 

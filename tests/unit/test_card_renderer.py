@@ -1,0 +1,58 @@
+"""Renderizadores do card (task 3.4)."""
+
+from __future__ import annotations
+
+import pytest
+
+from kam_agent.adapters.card_renderer import (
+    JinjaCardRenderer,
+    MockRenderer,
+    PlaywrightCardRenderer,
+    chromium_disponivel,
+)
+from kam_agent.ports.renderer_port import CardViewModel, RecomendacaoCard
+
+
+def _view_model() -> CardViewModel:
+    return CardViewModel(
+        nome_seller="Mary Jane Calçados",
+        reputacao="4.8",
+        gmv_formatado="R$ 12.345,67",
+        conversao_formatada="2,50%",
+        rentabilidade_formatada="18,20%",
+        recomendacoes=(
+            RecomendacaoCard(
+                severidade="CRITICA",
+                cor_severidade="#d92d20",
+                sku_filho="F1",
+                gargalo="Ruptura de estoque (Curva A)",
+                acao="Repor estoque",
+                impacto_formatado="R$ 1.000,00",
+            ),
+        ),
+    )
+
+
+def test_jinja_renderer_devolve_html_utf8() -> None:
+    saida = JinjaCardRenderer().renderizar(_view_model())
+    assert saida is not None
+    assert b"Mary Jane" in saida
+
+
+def test_mock_renderer_devolve_none() -> None:
+    assert MockRenderer().renderizar(_view_model()) is None
+
+
+@pytest.mark.skipif(not chromium_disponivel(), reason="Chromium do Playwright indisponível")
+def test_playwright_renderer_gera_png() -> None:
+    png = PlaywrightCardRenderer().renderizar(_view_model())
+    assert png is not None
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_playwright_renderer_nao_levanta_quando_falha(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _falha(*args: object, **kwargs: object):
+        raise RuntimeError("sem navegador")
+
+    monkeypatch.setattr("kam_agent.adapters.card_renderer.renderizar_html", _falha)
+    assert PlaywrightCardRenderer().renderizar(_view_model()) is None

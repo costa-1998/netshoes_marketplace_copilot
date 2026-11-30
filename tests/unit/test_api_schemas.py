@@ -30,3 +30,27 @@ def test_id_seller_no_corpo_nao_e_propagado() -> None:
     requisicao = RequisicaoChat.model_validate({"mensagem": "oi", "id_seller": "99999"})
     assert not hasattr(requisicao, "id_seller")
     assert "id_seller" not in requisicao.model_dump()
+
+
+def test_card_png_e_opcional_e_default_none() -> None:
+    from kam_agent.api.schemas import RespostaChat
+
+    resposta = RespostaChat(resposta="ok", correlation_id="c", id_seller="10024")
+    assert resposta.card_png_base64 is None
+    assert resposta.model_dump()["card_png_base64"] is None
+
+
+def test_card_png_nao_altera_campos_existentes() -> None:
+    from kam_agent.api.schemas import RespostaChat
+
+    resposta = RespostaChat(
+        resposta="ok",
+        correlation_id="c",
+        id_seller="10024",
+        especialista="preco",
+        total_recomendacoes=3,
+        card_png_base64="aGk=",
+    )
+    assert resposta.especialista == "preco"
+    assert resposta.total_recomendacoes == 3
+    assert resposta.card_png_base64 == "aGk="

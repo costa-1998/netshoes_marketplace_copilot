@@ -10,6 +10,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BackendDados = Literal["mock", "bigquery"]
 BackendMemoria = Literal["memory"]
+BackendLLM = Literal["mock", "vertexai"]
+BackendRenderer = Literal["mock", "playwright"]
 
 
 class Settings(BaseSettings):
@@ -26,12 +28,15 @@ class Settings(BaseSettings):
         case_sensitive=False,
     )
 
+    llm_backend: BackendLLM = "mock"
     llm_provider: str = "vertexai"
     google_genai_use_vertexai: int = 1
     google_cloud_project: str = "pdia0024"
     gcp_location: str = "us-central1"
     llm_model_orchestrator: str = "gemini-2.5-pro"
     llm_model_specialists: str = "gemini-2.5-flash"
+
+    renderer_backend: BackendRenderer = "mock"
 
     dw_backend: BackendDados = "bigquery"
     bq_project_id: str = "pdia0024"

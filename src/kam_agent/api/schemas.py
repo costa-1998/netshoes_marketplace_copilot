@@ -27,13 +27,18 @@ class RequisicaoChat(BaseModel):
 
 
 class RespostaChat(BaseModel):
-    """Resposta consolidada do copiloto."""
+    """Resposta consolidada do copiloto.
+
+    ``card_png_base64`` é aditivo e opcional: ausência de card é ``None``, não
+    erro (design D7). Nenhum campo da 001/002 muda de tipo ou obrigatoriedade.
+    """
 
     resposta: str
     correlation_id: str
     id_seller: str
     especialista: str | None = None
     total_recomendacoes: int = 0
+    card_png_base64: str | None = None
 
 
 class RespostaHealth(BaseModel):
@@ -42,4 +47,6 @@ class RespostaHealth(BaseModel):
     status: str
     dw_backend: str
     memory_backend: str
+    llm_backend: str = "mock"
+    renderer_backend: str = "mock"
     dependencias_indisponiveis: list[str] = Field(default_factory=list)
