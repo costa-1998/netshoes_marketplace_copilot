@@ -64,6 +64,56 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 Com `DW_BACKEND=bigquery`, o `/health` responde `status: degradado` nomeando o adapter
 BigQuery, que é um stub explícito nesta change e levanta `NotImplementedError`.
 
+## Backend de dados: BigQuery
+
+As tabelas do ambiente provisionado são:
+
+- `pdia0024.netshoes_marketplace_copiloto.seller_master` (9 colunas)
+- `pdia0024.netshoes_marketplace_copiloto.seller_sku_sales` (36 colunas)
+
+Configuração (defaults já apontam para elas):
+
+```bash
+DW_BACKEND=bigquery
+GCP_PROJECT_ID=pdia0024          # BQ_PROJECT_ID ainda é aceito como alias
+BQ_DATASET=netshoes_marketplace_copiloto
+BQ_TABLE_MASTER=seller_master
+BQ_TABLE_SALES=seller_sku_sales
+BQ_LOCATION=US
+```
+
+Credencial (uma vez por máquina, interativo):
+
+```bash
+gcloud auth application-default login
+```
+
+Subir a API lendo do BigQuery:
+
+```bash
+DW_BACKEND=bigquery .venv/bin/uvicorn kam_agent.api.app:create_app --factory --port 8000
+```
+
+O `/health` executa um `SELECT 1` e reporta o estado real do BigQuery. Sem
+credencial ele responde `status: degradado` nomeando o motivo, sem derrubar o
+serviço.
+
+### Teste de integração real
+
+Compara as duas origens campo a campo (registros, `seller_master`,
+diagnóstico consolidado e Top 3) para o seller `10024`. Pula sozinho quando
+`DW_BACKEND` não é `bigquery`, quando faltam as fixtures ou quando não há ADC:
+
+```bash
+DW_BACKEND=bigquery .venv/bin/pytest tests/integration/test_bigquery_equivalencia.py -v
+```
+
+> **Atenção ao valor de GMV.** A API usa `date.today()` como fim da janela de
+> 14 dias. As fixtures terminam em 2026-11-27, então o GMV depende do dia em
+> que se roda: `data_fim=2026-11-27` dá R$ 165.013,94; `2026-11-29` dá
+> R$ 154.841,96; `2026-11-30` dá R$ 142.304,12. O teste de integração fixa
+> `DATA_FIM = 2026-11-27` justamente para ser reproduzível.
+
 ## Backends de LLM e de renderização
 
 Dois backends são escolhidos por variável de ambiente, ambos com default `mock` para rodar
@@ -163,7 +213,7 @@ src/kam_agent/
 ├── domain/          # enums, modelos Pydantic, guardrails puros, exceções,
 │                    # aggregation (consolidação), diagnostic_engine, price_simulation
 ├── ports/           # SellerDataPort, SessionMemoryPort, LLMPort, RendererPort
-├── adapters/        # schema_mapping, mock CSV, BigQuery stub, memória, factory,
+├── adapters/        # schema_mapping, mock CSV, bigquery_adapter, memória, factory,
 │                    # vertex_ai_adapter (+ mock), llm_validation, card_renderer
 ├── templates/       # recommendation_card.html (card de 600px)
 ├── tools/           # ferramentas determinísticas (seller do estado, não do prompt):

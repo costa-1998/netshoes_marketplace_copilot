@@ -1,9 +1,17 @@
 """Mapeamento explícito entre colunas da origem e campos do domínio (D4/D5).
 
-O adapter mock lê a fixture; o adapter BigQuery lerá a view
-``copiloto_seller_sku_diario``. Os dois vocabulários convivem nesta tabela,
-cada entrada declarando sua ``origem``. Campo sem entrada permanece ``None``
-e o guardrail que o exige degrada para ``NAO_AVALIAVEL``.
+Três vocabulários convivem nesta tabela, cada entrada declarando sua
+``origem``:
+
+- ``fixture`` — nomes do CSV em ``tests/fixtures/``;
+- ``bigquery`` — as tabelas ``seller_master`` e ``seller_sku_sales`` do
+  ambiente provisionado, que usam **os mesmos nomes de coluna do CSV**
+  (design D1 da change 004);
+- ``view`` — o DW histórico, com nomes como ``vlr_receita_liquida_nova_dia``.
+  Mantido porque está coberto por teste, mas a view não existe hoje.
+
+Campo sem entrada permanece ``None`` e o guardrail que o exige degrada para
+``NAO_AVALIAVEL``.
 """
 
 from __future__ import annotations
@@ -12,7 +20,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-Origem = Literal["fixture", "view"]
+Origem = Literal["fixture", "bigquery", "view"]
 
 #: Tolerância para resíduo de ponto flutuante.
 TOLERANCIA_NUMERICA = 1e-9
@@ -143,6 +151,22 @@ MAPEAMENTO: tuple[EntradaMapeamento, ...] = (
     EntradaMapeamento("cancelamentos", "fixture", "cancelamentos"),
     EntradaMapeamento("taxa_conversao", "fixture", "taxa_conversao"),
     EntradaMapeamento("taxa_conversao", "view", "taxa_conversao_pdp_dia"),
+)
+
+#: Origem ``bigquery``: as tabelas do ambiente provisionado usam os mesmos
+#: nomes de coluna do CSV, então o vocabulário é idêntico ao da fixture
+#: (design D1). Derivada da tabela canônica para não divergir dela.
+MAPEAMENTO += tuple(
+    EntradaMapeamento(
+        campo=entrada.campo,
+        origem="bigquery",
+        coluna=entrada.coluna,
+        derivacao=entrada.derivacao,
+        zero_e_ausencia=entrada.zero_e_ausencia,
+        numerico=entrada.numerico,
+    )
+    for entrada in MAPEAMENTO
+    if entrada.origem == "fixture"
 )
 
 

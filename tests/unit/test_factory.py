@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from kam_agent.adapters.bigquery_seller_data import BigQuerySellerAdapter
+from kam_agent.adapters.bigquery_adapter import BigQuerySellerAdapter
 from kam_agent.adapters.card_renderer import MockRenderer, PlaywrightCardRenderer
 from kam_agent.adapters.factory import (
     build_llm_port,

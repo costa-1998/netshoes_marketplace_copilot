@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from kam_agent.adapters.bigquery_seller_data import BigQuerySellerAdapter
+from kam_agent.adapters.bigquery_adapter import BigQuerySellerAdapter
 from kam_agent.adapters.in_memory_session import InMemorySessionAdapter
 from kam_agent.adapters.mock_seller_data import CsvMockSellerAdapter
 from kam_agent.api.dependencies import (

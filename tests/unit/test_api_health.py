@@ -40,13 +40,25 @@ def _app(*, porta_em_memoria: bool = True, **overrides: object) -> TestClient:
     return TestClient(app)
 
 
-def test_bigquery_reportado_como_indisponivel() -> None:
-    cliente = _app(dw_backend="bigquery", porta_em_memoria=False)
+def test_bigquery_indisponivel_e_nomeado(monkeypatch) -> None:
+    """Falha do backend remoto degrada o health, sem derrubar o serviço (D6)."""
+    monkeypatch.setattr(
+        "kam_agent.api.routes.bigquery_disponivel", lambda _s: (False, "credencial inválida")
+    )
+    cliente = _app(dw_backend="bigquery")
     resposta = cliente.get("/health")
     assert resposta.status_code == 200
     corpo = resposta.json()
     assert corpo["status"] == "degradado"
     assert any("bigquery" in dep.lower() for dep in corpo["dependencias_indisponiveis"])
+    assert any("credencial inválida" in dep for dep in corpo["dependencias_indisponiveis"])
+
+
+def test_bigquery_disponivel_nao_degrada(monkeypatch) -> None:
+    monkeypatch.setattr("kam_agent.api.routes.bigquery_disponivel", lambda _s: (True, None))
+    corpo = _app(dw_backend="bigquery").get("/health").json()
+    assert corpo["status"] == "ok"
+    assert corpo["dependencias_indisponiveis"] == []
 
 
 def test_mock_reportado_como_saudavel() -> None:
@@ -98,3 +110,16 @@ def test_health_vertex_com_credencial_e_saudavel(monkeypatch) -> None:
     monkeypatch.setattr("kam_agent.api.routes.vertex_ai_disponivel", lambda: True)
     cliente = _app(dw_backend="mock", llm_backend="vertexai")
     assert cliente.get("/health").json()["status"] == "ok"
+
+
+def test_bigquery_indisponivel_nao_derruba_o_chat(monkeypatch) -> None:
+    """O health degrada, mas o /chat com DW_BACKEND=mock continua operante."""
+    monkeypatch.setattr(
+        "kam_agent.api.routes.bigquery_disponivel", lambda _s: (False, "sem credencial")
+    )
+    cliente = _app(dw_backend="mock")
+    assert cliente.get("/health").json()["status"] == "ok"
+    resposta = cliente.post(
+        "/chat", json={"mensagem": "diagnostico"}, headers={"X-Seller-Id": "10024"}
+    )
+    assert resposta.status_code == 200
