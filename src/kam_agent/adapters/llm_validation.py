@@ -15,8 +15,26 @@ from collections.abc import Iterable
 NUMEROS_ESTRUTURAIS: frozenset[float] = frozenset({0.0, 1.0, 2.0, 3.0, 30.0, 100.0})
 
 #: Captura valores monetários e percentuais: ``R$ 1.234,56``, ``1234.56``,
-#: ``12,5%``. Aceita separador de milhar com ponto e decimal com vírgula.
-_PADRAO_NUMERO = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?")
+#: ``12,5%``, ``142,304.12`` e ``0.018377065422352904``.
+#:
+#: Os ramos de milhar vêm primeiro porque são mais específicos, mas cada um
+#: termina em ``(?![.,\d])``: sem essa âncora o alternador do ``re`` devolve o
+#: primeiro casamento, não o mais longo, e ``0.018377065422352904`` casaria só
+#: até ``0.018`` — o resíduo ``377065422352904`` viraria um segundo número, que
+#: é exatamente o falso positivo que motivou esta correção.
+#:
+#: O último ramo aceita **múltiplos** grupos decimais (``(?:[.,]\d+)*``), o que
+#: cobre frações com muitas casas.
+_PADRAO_NUMERO = re.compile(
+    r"\d{1,3}(?:\.\d{3})+(?:,\d+)?(?![.,\d])"
+    r"|\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![.,\d])"
+    r"|\d+(?:[.,]\d+)*"
+)
+
+#: Notação científica (``1.5e-7``, ``2,5E+10``). Tratada numa passada própria
+#: porque ``_remover_identificadores`` apagaria ``1.5e-7`` como se fosse um
+#: código de SKU: é um token que mistura letra e dígito.
+_PADRAO_CIENTIFICO = re.compile(r"\d+(?:[.,]\d+)?[eE][+-]?\d+")
 
 #: Identificadores alfanuméricos (``C79-1588-010-38``, ``F1``) não são valores:
 #: são códigos de SKU já auditados no estado. Sem este descarte, o validador
@@ -27,10 +45,16 @@ _TEM_DIGITO = re.compile(r"\d")
 
 
 def _remover_identificadores(texto: str) -> str:
-    """Apaga tokens alfanuméricos que misturam letra e dígito (códigos de SKU)."""
+    """Apaga tokens alfanuméricos que misturam letra e dígito (códigos de SKU).
+
+    Notação científica é preservada: ``1.5e-7`` também mistura letra e dígito,
+    mas é um valor, não um identificador.
+    """
 
     def _apagar(match: re.Match[str]) -> str:
         token = match.group()
+        if _PADRAO_CIENTIFICO.fullmatch(token):
+            return token
         if _TEM_LETRA.search(token) and _TEM_DIGITO.search(token):
             return " "
         return token
@@ -71,9 +95,22 @@ def extrair_numeros(texto: str) -> list[float]:
 
     Códigos de SKU (tokens que misturam letra e dígito) são descartados: são
     identificadores auditados, não valores.
+
+    A notação científica é consumida primeiro e substituída por um espaço, para
+    que ``1.5e-7`` não seja partido em ``1.5`` e ``7`` pelo padrão decimal.
     """
+    restante = texto or ""
     numeros: list[float] = []
-    for match in _PADRAO_NUMERO.finditer(_remover_identificadores(texto or "")):
+
+    def _consumir_cientifico(match: re.Match[str]) -> str:
+        valor = _normalizar(match.group())
+        if valor is not None:
+            numeros.append(valor)
+        return " "
+
+    restante = _PADRAO_CIENTIFICO.sub(_consumir_cientifico, restante)
+
+    for match in _PADRAO_NUMERO.finditer(_remover_identificadores(restante)):
         valor = _normalizar(match.group())
         if valor is not None:
             numeros.append(valor)

@@ -324,18 +324,45 @@ def _detalhe_preco(simulacao) -> str | None:
     )
 
 
+#: Casas decimais com que os KPIs são entregues ao modelo (design D2 da 005).
+#: Uma conversão como ``0.018377065422352904`` é ruído de IEEE 754: não é
+#: informação a mais, é dígito que o dado não sustenta. O valor bruto continua
+#: no conjunto auditado, então a redação pode citar qualquer das duas formas.
+PRECISAO_KPI = 4
+
+
+def _agregados(consolidados: Iterable) -> dict[str, float]:
+    """Os três KPIs agregados da janela, omitindo os ausentes.
+
+    Fonte única para o contexto do LLM e para o conjunto auditado: se cada um
+    calculasse por conta própria, voltariam a divergir — que é justamente o
+    defeito que a change 005 corrige.
+    """
+    agregados: dict[str, float] = {}
+    for nome, valor in (
+        ("gmv", gmv_agregado(consolidados)),
+        ("conversao", conversao_agregada(consolidados)),
+        ("rentabilidade", rentabilidade_agregada(consolidados)),
+    ):
+        if valor is not None:
+            agregados[nome] = valor
+    return agregados
+
+
 def _valores_auditados(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> tuple[float, ...]:
-    """Conjunto fechado de números que a redação pode citar (design D1)."""
-    consolidados = estado.get("consolidados") or ()
+    """Conjunto fechado de números que a redação pode citar (design D1/D2).
+
+    Cada agregado entra nas duas formas — bruta e arredondada — porque é em uma
+    delas que o modelo vai citá-lo: arredondado se copiar do contexto, bruto se
+    recomputar a partir dos mesmos dados.
+    """
     valores: list[float] = [r.impacto_financeiro_estimado for r in top3]
 
-    for agregado in (
-        gmv_agregado(consolidados),
-        conversao_agregada(consolidados),
-        rentabilidade_agregada(consolidados),
-    ):
-        if agregado is not None:
-            valores.append(agregado)
+    for agregado in _agregados(estado.get("consolidados") or ()).values():
+        valores.append(agregado)
+        arredondado = round(agregado, PRECISAO_KPI)
+        if arredondado != agregado:
+            valores.append(arredondado)
 
     simulacao = estado.get("simulacao_preco")
     if simulacao is not None:
@@ -351,15 +378,10 @@ def _valores_auditados(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> 
 def _contexto_redacao(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> ContextoRedacao:
     """Contexto auditado do LLM: sem ``id_seller`` e sem registros brutos (D9)."""
     seller = estado.get("seller")
-    consolidados = estado.get("consolidados") or ()
-    kpis: dict[str, float] = {}
-    for nome, valor in (
-        ("gmv", gmv_agregado(consolidados)),
-        ("conversao", conversao_agregada(consolidados)),
-        ("rentabilidade", rentabilidade_agregada(consolidados)),
-    ):
-        if valor is not None:
-            kpis[nome] = valor
+    kpis = {
+        nome: round(valor, PRECISAO_KPI)
+        for nome, valor in _agregados(estado.get("consolidados") or ()).items()
+    }
 
     return ContextoRedacao(
         nome_seller=getattr(seller, "nome_seller", None),

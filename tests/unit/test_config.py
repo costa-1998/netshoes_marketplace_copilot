@@ -118,3 +118,21 @@ def test_bq_view_child_sku_nao_existe_mais(monkeypatch: pytest.MonkeyPatch) -> N
 def test_dw_backend_default_seguro_para_offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DW_BACKEND", raising=False)
     assert Settings().dw_backend == "bigquery"
+
+
+def test_orquestrador_default_e_modelo_disponivel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regressão da 005: o default era ``gemini-2.5-pro``, que responde 404.
+
+    Um default indisponível faz o modo ``vertexai`` degradar em silêncio para o
+    roteador determinístico — o modo generativo nunca chega a executar.
+    """
+    monkeypatch.delenv("LLM_MODEL_ORCHESTRATOR", raising=False)
+    settings = Settings()
+    assert settings.llm_model_orchestrator == "gemini-2.5-flash"
+    assert settings.llm_model_orchestrator != "gemini-2.5-pro"
+
+
+def test_orquestrador_configuravel_por_ambiente(monkeypatch: pytest.MonkeyPatch) -> None:
+    """O tier Pro continua possível onde estiver habilitado."""
+    monkeypatch.setenv("LLM_MODEL_ORCHESTRATOR", "gemini-2.5-pro")
+    assert Settings().llm_model_orchestrator == "gemini-2.5-pro"
