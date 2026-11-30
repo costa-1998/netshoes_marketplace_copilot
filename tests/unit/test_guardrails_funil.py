@@ -8,8 +8,15 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from kam_agent.domain.enums import ResultadoGuardrail
-from kam_agent.domain.guardrails import diagnosticar_cancelamento, diagnosticar_funil
+from kam_agent.domain.guardrails import (
+    FunilNaoAvaliavel,
+    calcular_queda_maxima_checkout,
+    diagnosticar_cancelamento,
+    diagnosticar_funil,
+)
 from kam_agent.domain.models import PerformanceSKU
 
 
@@ -49,8 +56,16 @@ def test_funil_saudavel_aprovado() -> None:
 
 
 def test_etapa_ausente_nao_avaliavel() -> None:
-    resultado = diagnosticar_funil(_funil(100, 90, 85, 80, None))  # type: ignore[arg-type]
+    # ``adicao_de_pagamento`` participa da cadeia de checkout: ausente, não avalia.
+    resultado = diagnosticar_funil(_funil(100, 90, 85, None, 75))  # type: ignore[arg-type]
     assert resultado.resultado is ResultadoGuardrail.NAO_AVALIAVEL
+
+
+def test_faturadas_ausente_nao_invalida_checkout() -> None:
+    """``compras_faturadas`` fica fora da cadeia de checkout: sua ausência
+    não impede avaliar o atrito carrinho -> envio -> pagamento."""
+    resultado = diagnosticar_funil(_funil(100, 90, 85, 80, None))  # type: ignore[arg-type]
+    assert resultado.resultado is ResultadoGuardrail.APROVADO
 
 
 def test_sessoes_nao_participa_da_comparacao() -> None:
@@ -66,6 +81,37 @@ def test_sessoes_nao_participa_da_comparacao() -> None:
         )
     )
     assert resultado.resultado is ResultadoGuardrail.APROVADO
+
+
+def test_queda_maxima_devolve_etapa_de_maior_perda() -> None:
+    queda, etapa = calcular_queda_maxima_checkout(_funil(100, 100, 20, 18, 15))
+    assert queda == pytest.approx(0.80)
+    assert etapa == "adicao_de_informacoes_de_envio"
+
+
+def test_queda_maxima_sem_perda_devolve_zero_e_none() -> None:
+    queda, etapa = calcular_queda_maxima_checkout(_funil(100, 100, 100, 100, 100))
+    assert queda == 0.0
+    assert etapa is None
+
+
+def test_queda_maxima_levanta_quando_etapa_ausente() -> None:
+    with pytest.raises(FunilNaoAvaliavel):
+        calcular_queda_maxima_checkout(_funil(100, 90, None, 80, 75))  # type: ignore[arg-type]
+
+
+def test_abandono_de_pdp_nao_conta_como_atrito_de_checkout() -> None:
+    """Cliques -> carrinho é abandono de navegação, não atrito de checkout.
+
+    Carrinho, envio e pagamento são iguais: nenhuma queda pós-carrinho, então
+    a queda de 80% em cliques -> carrinho não é atrito.
+    """
+    queda, etapa = calcular_queda_maxima_checkout(_funil(500, 100, 100, 100, 90))
+    assert queda == 0.0
+    assert etapa is None
+    assert diagnosticar_funil(_funil(500, 100, 100, 100, 90)).resultado is (
+        ResultadoGuardrail.APROVADO
+    )
 
 
 def test_cancelamento_acima_do_limite_bloqueia() -> None:

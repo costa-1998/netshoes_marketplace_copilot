@@ -47,6 +47,25 @@ class TipoRecomendacao(StrEnum):
     NENHUMA = "nenhuma"
 
 
+class Severidade(StrEnum):
+    """Severidade de um gargalo, em escala ordenada (design D5).
+
+    A ordem dos membros é a ordem de gravidade decrescente; ``ordem`` expõe
+    esse índice para comparação.
+    """
+
+    CRITICA = "critica"
+    ALTA = "alta"
+    MEDIA = "media"
+    BAIXA = "baixa"
+    NAO_AVALIAVEL = "nao_avaliavel"
+
+    @property
+    def ordem(self) -> int:
+        """Posição na escala: 0 é a mais grave, 4 a não avaliável."""
+        return list(type(self)).index(self)
+
+
 class EtapaFunil(StrEnum):
     """Etapas do funil de conversão, em ordem."""
 

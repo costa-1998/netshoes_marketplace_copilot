@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import NotRequired, TypedDict
 
+from kam_agent.domain.diagnostic_engine import DiagnosticoSKU
 from kam_agent.domain.models import PerformanceSKU, Recomendacao, ResultadoGuardrailDetalhado
 
 
@@ -18,6 +19,7 @@ class EstadoAgente(TypedDict):
     correlation_id: str
     especialista: NotRequired[str | None]
     registros: NotRequired[tuple[PerformanceSKU, ...]]
+    diagnosticos: NotRequired[tuple[DiagnosticoSKU, ...]]
     recomendacoes: NotRequired[tuple[Recomendacao, ...]]
     guardrails: NotRequired[tuple[ResultadoGuardrailDetalhado, ...]]
     resposta: NotRequired[str | None]

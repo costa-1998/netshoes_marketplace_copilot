@@ -153,3 +153,63 @@ nesta change; ficam como campos sem origem declarada e permanecem `None`.
 - **Zero com semântica de ausência.** `vmd`, `cobertura`, `sessoes` e `compras_faturadas` na
   view são marcados com `zero_e_ausencia=True` no mapeamento: `0` vira `None`. Colunas
   monetárias preservam `0` como "dia sem venda".
+
+---
+
+## 5. Consolidação Temporal: Fluxo vs. Estado
+
+A change 002 introduz `src/kam_agent/domain/aggregation.py`, que reduz a janela histórica
+(default 14 dias) a **um registro por `(seller, sku_filho)`**. O grão diário desta tabela não
+desaparece — ele é agregado com duas regras distintas, e confundir as duas é o erro que a
+consolidação existe para impedir.
+
+### 5.1 Métricas de fluxo — somadas
+
+Acumulam ao longo do tempo e são **somadas** em todos os dias da janela
+(`CAMPOS_FLUXO` em `aggregation.py`):
+
+`unidades_vendidas`, `receita_captada`, `receita_faturada`, `valor_de_comissao`, `margem`,
+`sessoes`, `cliques`, `adicao_ao_carrinho`, `adicao_de_informacoes_de_envio`,
+`adicao_de_pagamento`, `compras_faturadas`, `cancelamentos`.
+
+Ausência não vira zero: um dia sem o valor é ignorado, e o consolidado só expõe ausência quando
+**nenhum** dia da janela forneceu a métrica. Um dia com `unidades_vendidas = 0` continua sendo
+zero legítimo ("dia sem venda"), não ausência.
+
+### 5.2 Métricas de estado — último snapshot
+
+Descrevem um instante e vêm do registro de **maior `data`** da janela (`CAMPOS_ESTADO`):
+
+`estoque`, `cobertura`, `vmd`, `preco_de`, `preco_por`, `preco_1p`, `delta_preco`,
+`prazo_medio_envio`, `delta_prazo`, `custo_frete`, `tem_1p`, `buybox_win_rate`,
+`winner_avg_price`, `winner_avg_prazo`, `categoria_curva`.
+
+Somá-las ou tirar média produziria um número que não existe em nenhum dia — por isso não são
+agregadas. O consolidado registra `data_ultimo_snapshot` para que a origem do estado seja
+auditável.
+
+### 5.3 Taxas recalculadas sobre os totais
+
+- `taxa_conversao = compras_faturadas / cliques`
+- `rentabilidade = margem / receita_faturada` — quando `receita_faturada == 0`, cai para a
+  rentabilidade do último snapshot (evita divisão por zero sem inventar valor)
+- `taxa_cancelamento = cancelamentos / compras_faturadas` — ausente quando o denominador é zero
+
+Recalcular sobre os **totais da janela** (e não usar a média das taxas diárias) evita o viés de
+dias de baixo volume.
+
+### 5.4 Impacto financeiro do diagnóstico
+
+`src/kam_agent/domain/diagnostic_engine.py` estima impacto em **R$/mês (30 dias)** com uma
+fórmula declarada por gargalo, usando `receita_diaria_media = receita_faturada / dias_na_janela`:
+
+| Gargalo | Fórmula |
+| :--- | :--- |
+| Ruptura Curva A | `receita_diaria_media * max(0, 3 - cobertura)` — sem fator 30 (exposição limitada a 3 dias) |
+| Logística prazo/frete | `receita_diaria_media * 30 * (1 - buybox_win_rate) * 0.5` |
+| Preço acima do concorrente | `margem_projetada_no_vencedor * 30 / dias_na_janela` |
+| Cancelamento alto | `receita_diaria_media * 30 * (taxa_cancelamento - 0.15)` |
+| Atrito checkout | `receita_diaria_media * 30 * queda_maxima_checkout * 0.25` — só `carrinho -> envio -> pagamento` |
+
+Os valores são **heurísticas declaradas**, não previsões: cada número é reconstruível a partir
+do consolidado e dos insumos citados.

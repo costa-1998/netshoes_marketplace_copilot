@@ -32,6 +32,8 @@ def proibidos_carregados():
 antes = proibidos_carregados()
 
 import kam_agent.domain
+import kam_agent.domain.aggregation
+import kam_agent.domain.diagnostic_engine
 import kam_agent.domain.enums
 import kam_agent.domain.exceptions
 import kam_agent.domain.guardrails

@@ -56,18 +56,26 @@ Ver `proposal.md` — Why. Restrições concretas levantadas na inspeção do c�
 
 ### D4. Impacto mensal é fórmula por gargalo, não tabela de constantes
 
-Cada gargalo tem uma função declarada que devolve R$/30 dias a partir da janela consolidada:
+A unidade é **R$/mês (30 dias)** em todas as fórmulas, exceto onde a exposição é limitada por construção (ruptura). A base é `receita_diaria_media = receita_faturada_consolidada / dias_na_janela`, em **R$/dia**. O fator `30` converte dias em mês.
 
-| Gargalo | Fórmula (R$/30 dias) | Insumos |
+| Gargalo | Fórmula (R$/mês) | Insumos |
 | :--- | :--- | :--- |
-| Ruptura Curva A | `receita_diaria_media * dias_de_cobertura_perdidos` onde `dias = max(0, COBERTURA_MINIMA_CURVA_A - cobertura)` | `receita_faturada`, `dias_na_janela`, `cobertura` |
-| Logística prazo/frete | `receita_diaria_media * (1 - buybox_win_rate) * GANHO_RECUPERACAO_BUYBOX` com `GANHO_RECUPERACAO_BUYBOX = 0.5` | `receita_faturada`, `dias_na_janela`, `buybox_win_rate` |
-| Preço acima do concorrente | delegado ao simulador: `margem_projetada_delta * 30 / dias_na_janela` quando a simulação é aprovada; senão `None` | insumos da simulação |
-| Cancelamento alto | `receita_diaria_media * (taxa_cancelamento - TAXA_CANCELAMENTO_LIMITE)` | `receita_faturada`, `cancelamentos`, `compras_faturadas` |
-| Atrito checkout | `receita_diaria_media * queda_maxima_funil * 30 / dias_na_janela` | funil da janela |
+| Ruptura Curva A | `receita_diaria_media * max(0.0, 3.0 - cobertura)` — perda direta dos dias descobertos | `receita_faturada`, `dias_na_janela`, `cobertura` |
+| Logística prazo/frete | `receita_diaria_media * 30 * (1.0 - buybox_win_rate) * GANHO_RECUPERACAO_BUYBOX` com `GANHO_RECUPERACAO_BUYBOX = 0.5` | `receita_faturada`, `dias_na_janela`, `buybox_win_rate` |
+| Preço acima do concorrente | `margem_projetada_no_preco_vencedor * 30 / dias_na_janela` quando a simulação é aprovada; senão `None` | insumos da simulação |
+| Cancelamento alto | `receita_diaria_media * 30 * (taxa_cancelamento - TAXA_CANCELAMENTO_LIMITE)` | `receita_faturada`, `cancelamentos`, `compras_faturadas` |
+| Atrito checkout | `receita_diaria_media * 30 * queda_maxima_checkout * TAXA_RECUPERACAO_ATRITO` com `TAXA_RECUPERACAO_ATRITO = 0.25` | transições de checkout da janela |
 | Trava 1P (sinalização) | `0.0` (não é gargalo acionável; só explica a ausência de ação de preço) | — |
 
-`receita_diaria_media = receita_faturada / dias_na_janela`. O fator 30 normaliza para mês. Fórmulas vivem em um dicionário `FUNCOES_IMPACTO: dict[TipoGargalo, Callable[[SkuFilhoConsolidado], float | None]]`, ao lado das constantes, e cada uma tem teste com número calculado à mão.
+**Por que ruptura não multiplica por 30.** A exposição da ruptura é limitada pelo horizonte de reposição: no máximo `3.0` dias descobertos. Multiplicar por 30 inventaria um mês inteiro de ruptura que o dado não sustenta. As demais fórmulas representam um efeito recorrente e por isso mensalizam.
+
+**Preço: margem retida, não custo da redução.** O impacto é a margem projetada *no preço vencedor*, mensalizada — o valor **preservado/retido** ao igualar o vencedor, não um ganho incremental. `margem_projetada` é a margem total da janela no preço-alvo (soma de `(preco_alvo * (1 - comissao) - custo) * unidades`), então `* 30 / dias_na_janela` a converte em mês. O delta literal `margem_projetada - margem_atual` seria negativo sempre que a redução corta margem, e recomendações de preço quase nunca competiriam no Top 3 — a recomendação é a ação de se tornar competitivo, não o custo de fazê-lo.
+
+**Consequência para o ranking:** como as demais fórmulas medem *perda evitável* e esta mede *margem retida*, a comparação no Top 3 não é estritamente maçã com maçã. Um SKU de preço pode superar um de ruptura por ser maior, não por ser mais urgente. Mitigação possível numa change futura: normalizar todas as fórmulas para "receita em risco" ou introduzir um fator de prioridade por tipo. Registrado aqui para que a decisão seja consciente, não acidental.
+
+**Atrito: só pós-carrinho, com recuperação parcial.** A queda `cliques -> adicao_ao_carrinho` é abandono natural de navegação na PDP (constituição, guardrail #5, que nomeia apenas `carrinho -> envio -> pagamento`). Incluí-la inflava o impacto: nas fixtures, o passo cliques -> carrinho é o maior salto de todo o funil e gerava R$ 16 mil/mês de "atrito" para um SKU que perdia 86% dos cliques — número que não corresponde a nada acionável. Duas correções: (a) `calcular_queda_maxima_checkout` considera apenas as duas transições de checkout, e (b) `TAXA_RECUPERACAO_ATRITO = 0.25` reconhece que só uma fração da receita perdida no checkout é recuperável por ação. Com ambas, o mesmo SKU cai para R$ 1.449/mês. A constante existe para o mesmo fim que `GANHO_RECUPERACAO_BUYBOX` na logística: impedir que a fórmula prometa 100% de recuperação.
+
+Fórmulas vivem em um dicionário `FUNCOES_IMPACTO: dict[TipoGargalo, Callable[[SkuFilhoConsolidado], float | None]]`, ao lado das constantes, e cada uma tem teste com número calculado à mão.
 
 **Alternativa rejeitada:** manter `_IMPACTO_POR_GARGALO` (constante + receita). Foi o que a 001 fez e é justamente o que esta change corrige: o mesmo gargalo em SKUs de volumes diferentes produz o mesmo número base.
 
@@ -107,6 +115,14 @@ O agrupamento por `sku_filho` que hoje vive inline em `no_especialista` migra pa
 
 Cada teste de motor constrói registros com `PerformanceSKU(...)` em memória — nenhum CSV. O teste de integração usa as fixtures locais e se auto-pula quando ausentes, como na 001 (D8 do design da 001). Um teste dedicado verifica que os novos módulos de `domain/` respeitam o isolamento.
 
+### D11. `calcular_queda_maxima_checkout` é função pura pública em `guardrails.py`
+
+O motor de diagnóstico precisa da maior queda entre as etapas de checkout para estimar o impacto de atrito. Essa lógica já existe dentro de `diagnosticar_funil`, mas só como parte de um `ResultadoGuardrailDetalhado`. Ela é extraída para `calcular_queda_maxima_checkout(registro) -> tuple[float, str | None]` (queda e etapa), pública em `guardrails.py`, e `diagnosticar_funil` passa a chamá-la. `diagnostic_engine.py` reutiliza a mesma função.
+
+A função considera apenas `adicao_ao_carrinho -> adicao_de_informacoes_de_envio` e `adicao_de_informacoes_de_envio -> adicao_de_pagamento`. `cliques -> adicao_ao_carrinho` é abandono natural de navegação na PDP e não atrito de checkout — incluí-la contradizia o guardrail #5 da constituição e inflava o impacto em uma ordem de magnitude.
+
+**Alternativa rejeitada:** recalcular a queda dentro do diagnóstico. Duplicaria a iteração do funil e divergiria de `QUEDA_FUNIL_ACENTUADA` na primeira mudança de limiar.
+
 ## Risks / Trade-offs
 
 - **[Fórmulas de impacto são heurísticas]** → Um número em R$/30 dias pode ser lido como previsão. Mitigação: cada fórmula é declarada no design e testada com valor calculado à mão; o campo se chama `impacto_mensal_estimado`, não "receita esperada"; o diagnóstico carrega os insumos.
@@ -121,4 +137,4 @@ Sem migração de dados nem de schema. Deploy é a criação de módulos novos e
 
 ## Open Questions
 
-Nenhuma que bloqueie as tasks. A fórmula de atrito de checkout usa `queda_maxima_funil` que a 001 já calcula em `diagnosticar_funil`; se o valor não estiver exposto, o diagnóstico recalcula localmente com a mesma constante `QUEDA_FUNIL_ACENTUADA` — decisão de implementação, não de spec.
+Nenhuma. Resolvido: a queda de checkout é exposta por `calcular_queda_maxima_checkout` em `guardrails.py` (D11), eliminando o recálculo local. A unidade de todas as fórmulas está fixada em R$/mês (D4), e o atrito aplica `TAXA_RECUPERACAO_ATRITO = 0.25`.
