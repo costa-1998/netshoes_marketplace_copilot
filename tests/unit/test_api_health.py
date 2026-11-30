@@ -2,14 +2,46 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi.testclient import TestClient
 
 from kam_agent.api.app import create_app
+from kam_agent.api.dependencies import obter_porta_dados
 from kam_agent.config import Settings
+from kam_agent.ports.seller_data import DadosSeller
+
+
+class _PortaVazia:
+    """Porta em memória: o teste de health não depende das fixtures do disco.
+
+    As fixtures CSV estão no ``.gitignore`` e não existem no CI; usar o adapter
+    CSV aqui faria o ``/chat`` falhar por arquivo ausente, não pelo que o teste
+    quer provar.
+    """
+
+    def ler_performance(self, id_seller: str, data_inicio: date, data_fim: date) -> DadosSeller:
+        return DadosSeller(seller=None, registros=())
+
+    def ler_seller(self, id_seller: str):
+        return None
+
+
+def _app(*, porta_em_memoria: bool = True, **overrides: object) -> TestClient:
+    """App de teste; por padrão, porta em memória para não depender de fixtures.
+
+    O ``/health`` identifica o BigQuery por ``isinstance`` da porta resolvida,
+    então o teste daquele backend precisa da porta real (que só é construída,
+    nunca lida) — daí ``porta_em_memoria=False``.
+    """
+    app = create_app(Settings(**overrides))  # type: ignore[arg-type]
+    if porta_em_memoria:
+        app.dependency_overrides[obter_porta_dados] = lambda: _PortaVazia()
+    return TestClient(app)
 
 
 def test_bigquery_reportado_como_indisponivel() -> None:
-    cliente = TestClient(create_app(Settings(dw_backend="bigquery")))
+    cliente = _app(dw_backend="bigquery", porta_em_memoria=False)
     resposta = cliente.get("/health")
     assert resposta.status_code == 200
     corpo = resposta.json()
@@ -18,14 +50,14 @@ def test_bigquery_reportado_como_indisponivel() -> None:
 
 
 def test_mock_reportado_como_saudavel() -> None:
-    cliente = TestClient(create_app(Settings(dw_backend="mock")))
+    cliente = _app(dw_backend="mock")
     corpo = cliente.get("/health").json()
     assert corpo["status"] == "ok"
     assert corpo["dependencias_indisponiveis"] == []
 
 
 def test_health_reporta_os_quatro_backends() -> None:
-    cliente = TestClient(create_app(Settings(dw_backend="mock")))
+    cliente = _app(dw_backend="mock")
     corpo = cliente.get("/health").json()
     assert corpo["dw_backend"] == "mock"
     assert corpo["memory_backend"] == "memory"
@@ -35,7 +67,7 @@ def test_health_reporta_os_quatro_backends() -> None:
 
 def test_health_nomeia_chromium_ausente(monkeypatch) -> None:
     monkeypatch.setattr("kam_agent.api.routes.chromium_disponivel", lambda: False)
-    cliente = TestClient(create_app(Settings(dw_backend="mock", renderer_backend="playwright")))
+    cliente = _app(dw_backend="mock", renderer_backend="playwright")
     corpo = cliente.get("/health").json()
     assert corpo["status"] == "degradado"
     assert any("chromium" in dep.lower() for dep in corpo["dependencias_indisponiveis"])
@@ -49,14 +81,14 @@ def test_health_nomeia_chromium_ausente(monkeypatch) -> None:
 
 def test_health_playwright_com_chromium_e_saudavel(monkeypatch) -> None:
     monkeypatch.setattr("kam_agent.api.routes.chromium_disponivel", lambda: True)
-    cliente = TestClient(create_app(Settings(dw_backend="mock", renderer_backend="playwright")))
+    cliente = _app(dw_backend="mock", renderer_backend="playwright")
     corpo = cliente.get("/health").json()
     assert corpo["status"] == "ok"
 
 
 def test_health_nomeia_credencial_vertex_ausente(monkeypatch) -> None:
     monkeypatch.setattr("kam_agent.api.routes.vertex_ai_disponivel", lambda: False)
-    cliente = TestClient(create_app(Settings(dw_backend="mock", llm_backend="vertexai")))
+    cliente = _app(dw_backend="mock", llm_backend="vertexai")
     corpo = cliente.get("/health").json()
     assert corpo["status"] == "degradado"
     assert any("vertexai" in dep.lower() for dep in corpo["dependencias_indisponiveis"])
@@ -64,5 +96,5 @@ def test_health_nomeia_credencial_vertex_ausente(monkeypatch) -> None:
 
 def test_health_vertex_com_credencial_e_saudavel(monkeypatch) -> None:
     monkeypatch.setattr("kam_agent.api.routes.vertex_ai_disponivel", lambda: True)
-    cliente = TestClient(create_app(Settings(dw_backend="mock", llm_backend="vertexai")))
+    cliente = _app(dw_backend="mock", llm_backend="vertexai")
     assert cliente.get("/health").json()["status"] == "ok"

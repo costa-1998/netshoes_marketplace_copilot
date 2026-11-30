@@ -117,6 +117,20 @@ Três decisões tomadas na implementação, com o motivo:
   ADC, o health responde `degradado` nomeando a dependência, em vez de falhar só na primeira
   requisição.
 
+### D12. Teste unitário não pode depender das fixtures em disco
+
+O PR #3 falhou no CI com `FileNotFoundError: tests/fixtures/seller_sku_sales.csv`. A causa não
+era dependência faltando: `test_health_nomeia_chromium_ausente` fazia `POST /chat` com o
+`Settings` default (`dw_backend="mock"`), que resolve o `CsvMockSellerAdapter` apontando para
+as fixtures — que estão no `.gitignore`. Localmente passava; no ambiente limpo, 500.
+
+A correção injeta uma porta em memória via `dependency_overrides` e uma guarda
+(`tests/unit/test_unit_tests_sem_fixtures.py`) reprova qualquer teste unitário que cite
+`tests/fixtures`. Teste que precisa de CSV constrói o arquivo em `tmp_path`.
+
+**Regra derivada:** um teste unitário só pode depender de recurso versionado. Se o teste passa
+só na máquina de quem tem o dado, ele não testa o código — testa o ambiente.
+
 ## Risks / Trade-offs
 
 - **[Validação numérica tem falso positivo]** → Texto legítimo que cite um número fora do conjunto auditado (ex.: "três recomendações") pode reprovar. Mitigação: a lista de números permitidos inclui contagens estruturais (1, 2, 3) e a falha degrada para o template, nunca para erro.
