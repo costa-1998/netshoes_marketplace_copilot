@@ -23,7 +23,7 @@ from kam_agent.api.dependencies import (
 from kam_agent.api.schemas import RequisicaoChat, RespostaChat, RespostaHealth
 from kam_agent.config import Settings
 from kam_agent.domain.exceptions import SellerNaoEncontrado
-from kam_agent.ports.llm_port import LLMPort
+from kam_agent.ports.llm_port import LLMPort, TurnoConversa
 from kam_agent.ports.renderer_port import RendererPort
 from kam_agent.ports.seller_data import SellerDataPort
 from kam_agent.ports.session_store import SessionStorePort
@@ -43,6 +43,44 @@ class FalhaInterna(RuntimeError):
 router = APIRouter()
 
 CHAVE_SELLER = "id_seller"
+
+#: Chave do histórico no estado da sessão (D5 da change 009).
+CHAVE_TURNOS = "turnos"
+
+#: Pares pergunta/resposta retidos por sessão. Acima disso, os mais antigos
+#: saem: o contexto é de curto prazo, não um log permanente.
+MAX_TURNOS_MEMORIA = 6
+
+
+def _ler_turnos(
+    sessao: SessionStorePort, chave_sessao: str, id_seller: str
+) -> tuple[TurnoConversa, ...]:
+    """Turnos recentes da sessão, como referência de assunto para o grafo."""
+    estado = sessao.ler(chave_sessao, id_seller) or {}
+    brutos = estado.get(CHAVE_TURNOS) or ()
+    turnos: list[TurnoConversa] = []
+    for bruto in brutos[-MAX_TURNOS_MEMORIA:]:
+        try:
+            turnos.append(TurnoConversa(**bruto))
+        except Exception:  # noqa: BLE001 - turno corrompido não derruba o turno
+            logger.warning("Turno inválido na sessão %s; ignorado.", chave_sessao)
+    return tuple(turnos)
+
+
+def _gravar_turno(
+    sessao: SessionStorePort,
+    chave_sessao: str,
+    id_seller: str,
+    mensagem: str,
+    resposta: str,
+) -> None:
+    """Anexa o par pergunta/resposta à sessão, respeitando o limite."""
+    estado = sessao.ler(chave_sessao, id_seller) or {"id_seller": id_seller}
+    turnos = list(estado.get(CHAVE_TURNOS) or ())
+    turnos.append({"papel": "seller", "texto": mensagem})
+    turnos.append({"papel": "agente", "texto": resposta})
+    estado[CHAVE_TURNOS] = turnos[-(MAX_TURNOS_MEMORIA * 2) :]
+    sessao.gravar(chave_sessao, id_seller, estado)
 
 
 def _resolver_sessao(
@@ -155,6 +193,7 @@ def chat(
         data_referencia=date.today(),
         llm=llm,
         renderer=renderer,
+        turnos=_ler_turnos(sessao, chave_sessao, id_seller),
     )
 
     if estado.get("erro"):
@@ -168,8 +207,11 @@ def chat(
     # seguinte mesmo sem ter enviado ``X-Sessao`` (design D4 da change 006).
     response.headers["X-Sessao"] = chave_sessao
 
+    resposta = estado.get("resposta") or ""
+    _gravar_turno(sessao, chave_sessao, id_seller, requisicao.mensagem, resposta)
+
     return RespostaChat(
-        resposta=estado.get("resposta") or "",
+        resposta=resposta,
         correlation_id=correlation_id,
         id_seller=id_seller,
         sessao_id=chave_sessao,

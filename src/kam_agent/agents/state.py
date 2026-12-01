@@ -13,7 +13,7 @@ from kam_agent.domain.models import (
     SkuFilhoConsolidado,
 )
 from kam_agent.domain.price_simulation import ResultadoSimulacaoPreco
-from kam_agent.ports.llm_port import LLMPort
+from kam_agent.ports.llm_port import LLMPort, TurnoConversa
 from kam_agent.ports.renderer_port import RendererPort
 
 
@@ -43,6 +43,8 @@ class EstadoAgente(TypedDict):
     card_png_base64: NotRequired[str | None]
     degradacao_llm: NotRequired[str | None]
     erro: NotRequired[str | None]
+    #: Turnos anteriores da mesma sessão, como referência de assunto (D5 da 009).
+    turnos: NotRequired[tuple[TurnoConversa, ...]]
 
 
 CAMPOS_OBRIGATORIOS: tuple[str, ...] = ("id_seller", "mensagem", "correlation_id")
