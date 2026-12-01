@@ -155,12 +155,14 @@ offline (é o que o CI usa):
 | `LLM_BACKEND` | `mock`, `vertexai` | `mock` | `mock`: nada. `vertexai`: Application Default Credentials e `GOOGLE_CLOUD_PROJECT`. |
 | `RENDERER_BACKEND` | `mock`, `playwright` | `mock` | `mock`: nada (não gera imagem). `playwright`: Chromium instalado. |
 
-- **`LLM_BACKEND=mock`** interpreta a mensagem pelo roteador determinístico e redige por
-  template. Não abre socket. O comportamento é idêntico ao da change 002.
-- **`LLM_BACKEND=vertexai`** usa `gemini-2.5-flash` tanto para interpretar quanto para redigir,
-  via Structured Output. O modelo escolhe a intenção e a ferramenta; **números, guardrails e o
-  Top 3 vêm sempre das ferramentas determinísticas**. A redação é descartada se citar número
-  fora do conjunto auditado.
+- **`LLM_BACKEND=mock`** usa um `BaseLlm` determinístico (`MockKamLlm`): interpreta pelo
+  roteador e redige por template. Não abre socket. Roda no **mesmo** `Workflow` e no **mesmo**
+  `Runner` do Google ADK que o modo real — o mock não é um caminho paralelo.
+- **`LLM_BACKEND=vertexai`** usa `gemini-2.5-flash` (via `google.adk.models.Gemini`) tanto para
+  interpretar quanto para redigir, com Structured Output. O modelo escolhe a intenção e a
+  ferramenta; **números, guardrails e o Top 3 vêm sempre das ferramentas determinísticas**. A
+  redação é descartada no `after_model_callback` se citar número fora do conjunto auditado ou
+  termo interno.
 
   O orquestrador é configurável por `LLM_MODEL_ORCHESTRATOR`. O default é `gemini-2.5-flash`
   porque `gemini-2.5-pro` responde `404 NOT_FOUND` em `us-central1` no projeto provisionado;
@@ -312,17 +314,25 @@ src/kam_agent/
 ├── apresentacao.py  # formatação pt-BR e KPIs agregados (card e redação)
 ├── domain/          # enums, modelos Pydantic, guardrails puros, exceções,
 │                    # aggregation (consolidação), diagnostic_engine, price_simulation
-├── ports/           # SellerDataPort, SessionStorePort, LLMPort, RendererPort
+├── ports/           # SellerDataPort, SessionStorePort, RendererPort
 ├── adapters/        # schema_mapping, mock CSV, bigquery_adapter, sessão, factory,
-│                    # vertex_ai_adapter (+ mock), llm_validation, card_renderer
+│                    # adk_llm (MockKamLlm + Gemini), adk_session, llm_validation,
+│                    # card_renderer
 ├── prompts/         # instruções do modelo em .txt + loader (importlib.resources)
 ├── templates/       # recommendation_card.html (card de 600px), whatsapp_simulator.html
 ├── tools/           # ferramentas determinísticas (seller do estado, não do prompt):
 │                    # seller_performance, gargalo, diagnostico, simulador
-├── agents/          # estado, roteador, grafo LangGraph (validar→rotear→especialista→
-│                    # consolidar→renderizar)
+├── agents/          # estado, roteador, contexto, adk_pipeline (Google ADK:
+│                    # validar→rotear→especialista→consolidar→redigir→renderizar),
+│                    # adk_tools (tools determinísticas), graph (etapas puras + fachada)
 └── api/             # schemas, dependências, rotas, app
 ```
 
-O pacote `domain/` não importa `fastapi`, `langgraph`, `google.cloud` nem `pydantic_settings`
+O pacote `domain/` não importa `fastapi`, `google.adk`, `google.cloud` nem `pydantic_settings`
 — há teste dedicado garantindo esse isolamento.
+
+A orquestração é um `Workflow` do **Google ADK** (`google-adk`), com os agentes
+`LlmAgent` (`rotear`, `redigir`), as tools determinísticas `FunctionTool` e a
+auditoria anti-alucinação no `after_model_callback`. O modo `LLM_BACKEND=mock`
+usa um `BaseLlm` determinístico no mesmo `Runner`, e a sessão é uma ponte para
+o `SessionStorePort` — não um `InMemorySessionService`.

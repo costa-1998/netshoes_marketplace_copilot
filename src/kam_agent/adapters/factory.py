@@ -5,17 +5,21 @@ As rotas nunca instanciam adapter diretamente.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from kam_agent.adapters.adk_llm import build_llm_model as _build_llm_model
 from kam_agent.adapters.bigquery_adapter import BigQuerySellerAdapter
 from kam_agent.adapters.card_renderer import MockRenderer, PlaywrightCardRenderer
 from kam_agent.adapters.firestore_session import FirestoreSessionStore
 from kam_agent.adapters.memory_session_store import MemorySessionStore
 from kam_agent.adapters.mock_seller_data import CsvMockSellerAdapter
-from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter, VertexAIAdapter
 from kam_agent.config import Settings
-from kam_agent.ports.llm_port import LLMPort
 from kam_agent.ports.renderer_port import RendererPort
 from kam_agent.ports.seller_data import SellerDataPort
 from kam_agent.ports.session_store import SessionStorePort
+
+if TYPE_CHECKING:
+    from google.adk.models import BaseLlm
 
 
 def build_seller_data_port(settings: Settings) -> SellerDataPort:
@@ -54,20 +58,13 @@ def build_session_store_port(settings: Settings) -> SessionStorePort:
     )
 
 
-def build_llm_port(settings: Settings) -> LLMPort:
-    """Resolve a porta de LLM conforme ``LLM_BACKEND``."""
-    if settings.llm_backend == "mock":
-        return MockLLMAdapter()
-    if settings.llm_backend == "vertexai":
-        return VertexAIAdapter(
-            projeto=settings.google_cloud_project,
-            localizacao=settings.gcp_location,
-            modelo_orquestrador=settings.llm_model_orchestrator,
-            modelo_especialista=settings.llm_model_specialists,
-        )
-    raise ValueError(
-        f"LLM_BACKEND inválido: {settings.llm_backend!r}. Valores aceitos: 'mock', 'vertexai'."
-    )
+def build_llm_model(settings: Settings) -> BaseLlm:
+    """Resolve o modelo do framework conforme ``LLM_BACKEND`` (change 012, D6).
+
+    Reexportado de ``adapters.adk_llm``: a factory continua sendo o ponto único
+    onde a configuração vira implementação, e o pipeline recebe o ``BaseLlm``.
+    """
+    return _build_llm_model(settings)
 
 
 def build_renderer_port(settings: Settings) -> RendererPort:

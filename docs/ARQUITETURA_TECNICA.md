@@ -29,8 +29,8 @@ texto**:
 | :--- | :--- | :--- | :--- |
 | Diagnóstico | gargalo, severidade, ação, impacto em R$/mês | **sim** | `domain/` |
 | Seleção | Top 3 por impacto, com guardrails | **sim** | `domain/guardrails.py` |
-| Interpretação | qual intenção a mensagem tem | não (LLM) | `adapters/vertex_ai_adapter.py` |
-| Redação | como dizer isso ao seller | não (LLM) | idem |
+| Interpretação | qual intenção a mensagem tem | não (LLM) | `agents/adk_pipeline.py` (`rotear`) |
+| Redação | como dizer isso ao seller | não (LLM) | `agents/adk_pipeline.py` (`redigir`) |
 
 O LLM nunca calcula número. Ele escolhe uma intenção e escreve um texto sobre
 um contexto que já vem auditado. Toda aritmética — GMV, rentabilidade,
@@ -49,7 +49,7 @@ api/  →  agents/  →  tools/  →  domain/          (regras puras)
                  adapters/  (implementações: mock, BigQuery, Vertex, Firestore, Playwright)
 ```
 
-- `domain/` não importa `fastapi`, `langgraph`, `google.cloud` nem
+- `domain/` não importa `fastapi`, `google.adk`, `google.cloud` nem
   `pydantic_settings` — há teste dedicado (`tests/unit/test_domain_isolation.py`)
   garantindo o isolamento.
 - `ports/` define contratos com `Protocol`; `adapters/` os implementa.
@@ -61,10 +61,11 @@ Nenhuma dependência externa pode derrubar o serviço em silêncio. Ausência de
 credencial, Chromium ausente ou modelo indisponível degradam a resposta, mas
 não a anulam:
 
-- falha na interpretação do LLM → cai no roteador determinístico
-  (`_rotear_com_llm` em `agents/graph.py`);
-- falha na redação → cai no texto determinístico por intenção
-  (`_texto_deterministico` / `_redigir`);
+- falha na interpretação do LLM → `on_model_error_callback` devolve a
+  interpretação do roteador determinístico (`ao_falhar_modelo_roteador` em
+  `agents/adk_pipeline.py`), e o mapeamento valida contra o contrato;
+- falha na redação → `on_model_error_callback` devolve o texto determinístico
+  por intenção (`ao_falhar_modelo_redator`);
 - falha na renderização → resposta textual segue sem PNG (`no_renderizar`);
 - backend indisponível → `/health` responde `status: degradado` nomeando o
   motivo (`_dependencias_indisponiveis` em `api/routes.py`).
@@ -87,50 +88,80 @@ silenciosa. `ResultadoGuardrail` tem três estados — `APROVADO`, `BLOQUEADO`,
 └──────────┘                        │ executar(...)
                                     ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│ LangGraph StateGraph (agents/graph.py — construir_grafo)             │
+│ Google ADK Workflow (agents/adk_pipeline.py — construir_pipeline)    │
 │                                                                      │
-│  START → [validar] ─erro?─► [consolidar] ─► [renderizar] ─► END      │
+│  START → [validar] ─erro?─► [consolidar] ─► [redigir] ─► [renderizar]│
 │              │                                                       │
-│              └─ok─► [rotear] ─► [especialista] ─► [consolidar]       │
-│                       │              │                               │
-│                       │ LLM:         │ tools determinísticas:        │
-│                       │ intenção     │ resumir_performance           │
-│                       │              │ consolidar_janela             │
-│                       │              │ diagnosticar_catalogo         │
-│                       │              │ simular_preco_sku             │
-│                       ▼              ▼                               │
-│                  Vertex AI      domain/ (cálculo puro)               │
+│              └─ok─► [rotear] ─► [mapear] ─┬─preco─► [simular_preco]  │
+│                       │                   └─padrão► [diagnosticar]   │
+│                       │ LLM:                         │               │
+│                       │ LlmAgent                     │ FunctionTool  │
+│                       │ output_schema=               │ tools lêem o  │
+│                       │ InterpretacaoMensagem        │ seller do     │
+│                       │                              │ estado        │
+│                       ▼                              ▼               │
+│                  Vertex AI / Gemini          domain/ (cálculo puro)  │
 │                                                                      │
-│  [consolidar] ─► LLM redige sobre ContextoRedacao auditado           │
-│              ─► validar_sem_vazamento + validar_numeros_da_redacao   │
-│              ─► fallback determinístico se a redação violar         │
-│                                                                      │
+│  [consolidar] ─► grava ContextoRedacao e o texto determinístico      │
+│  [redigir]    ─► LlmAgent com after_model_callback:                  │
+│                  validar_sem_vazamento + validar_numeros_da_redacao  │
+│                  reprovado ⇒ o callback SUBSTITUI a resposta        │
 │  [renderizar] ─► montar_view_model ─► Playwright ─► PNG base64       │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-### 2.2 Nós do grafo
+### 2.2 Nós do `Workflow`
 
-`construir_grafo(porta, data_referencia)` monta o `StateGraph` com cinco nós,
-ligados em `agents/graph.py`:
+`construir_pipeline(porta, data_referencia, settings, renderer)` monta o
+`google.adk.workflow.Workflow` com as arestas declarativas em
+`agents/adk_pipeline.py`:
 
-1. **`validar`** (`no_validar`) — confere `CAMPOS_OBRIGATORIOS`
-   (`id_seller`, `mensagem`, `correlation_id`). Falha → `erro` no estado e o
-   grafo desvia direto para `consolidar`.
-2. **`rotear`** (`no_rotear`) — decide a intenção. Com `LLM_BACKEND=vertexai`,
-   `_rotear_com_llm` chama `llm.interpretar(mensagem)`; se a saída estiver fora
-   do contrato (`_interpretacao_util`) ou a chamada falhar, usa `rotear()`
-   (determinístico) e registra `degradacao_llm`.
-3. **`especialista`** (`no_especialista`) — lê a performance do seller via
-   `resumir_performance`, consolida com `consolidar_janela`, diagnostica com
-   `diagnosticar_catalogo` e monta as recomendações. Para intenção `preco`,
-   aciona `simular_preco_sku`.
-4. **`consolidar`** (`no_consolidar`) — aplica `consolidar_top3`, remove as
-   bloqueadas por guardrail e produz a resposta: tenta o LLM (`_redigir`) e
-   valida; se falhar, usa o texto determinístico da intenção.
-5. **`renderizar`** (`no_renderizar`) — gera o card PNG quando a intenção está
-   em `INTENCOES_COM_CARD` (`diagnostico`, `preco`, `funil`, `estoque`) e há
-   recomendações.
+```python
+Workflow(
+    name="kam_copiloto",
+    edges=[
+        (START, validar, roteador, mapear),
+        (mapear, {"preco": simulador, DEFAULT_ROUTE: diagnostico}),
+        (diagnostico, consolidar),
+        (simulador, consolidar),
+        (consolidar, redator, renderizar),
+    ],
+)
+```
+
+1. **`validar`** (`FunctionNode` → `no_validar_adk`) — confere
+   `CAMPOS_OBRIGATORIOS` (`id_seller`, `mensagem`, `correlation_id`). Falha →
+   `erro` no estado, e `consolidar`/`renderizar` saem cedo.
+2. **`rotear`** (`LlmAgent`) — decide a intenção. `output_schema=`
+   `InterpretacaoMensagem`, `output_key="interpretacao"`. Com
+   `LLM_BACKEND=vertexai` o modelo é o `Gemini` do ADK; com `mock`, é o
+   `MockKamLlm` — o **mesmo** `Workflow` e o **mesmo** `Runner`. Falha do
+   provedor → `on_model_error_callback` devolve a interpretação determinística.
+3. **`mapear`** (`FunctionNode` → `no_mapear`) — valida intenção e ferramenta
+   contra `INTENCOES_DO_CONTRATO` / `FERRAMENTAS_CONHECIDAS`; fora do contrato,
+   cai em `rotear()` e registra `degradacao_llm`. Emite a rota em `ctx.route`,
+   que seleciona a aresta (`preco` → simulador, `DEFAULT_ROUTE` → diagnóstico).
+4. **`diagnosticar_catalogo` / `simular_preco_sku`** (`FunctionTool`) — leem o
+   `id_seller` do **estado da sessão** (`ToolContext`), nunca de argumento do
+   modelo. Chamam `no_especialista`, que usa `resumir_performance`,
+   `consolidar_janela` e `diagnosticar_catalogo`.
+5. **`consolidar`** (`FunctionNode` → `no_consolidar_adk`) — aplica
+   `consolidar_top3`, remove bloqueadas, e grava no estado o `ContextoRedacao`
+   auditado (`contexto_redacao`) e o texto determinístico
+   (`texto_deterministico`), que é o fallback do turno.
+6. **`redigir`** (`LlmAgent`) — `output_schema=` `RedacaoResposta`,
+   `output_key="redacao"`, `instruction` por callable com o prompt do pacote e o
+   contexto auditado. O `after_model_callback` (`auditar_redacao`) roda
+   `validar_sem_vazamento` e `validar_numeros_da_redacao`; reprovado, devolve um
+   `LlmResponse` novo com o texto determinístico — o texto reprovado não é
+   emitido.
+7. **`renderizar`** (`FunctionNode` → `no_renderizar_adk`) — publica a redação
+   auditada em `resposta` e gera o card PNG quando a intenção está em
+   `INTENCOES_COM_CARD`.
+
+A fachada `executar(...)` em `agents/graph.py` mantém a assinatura e o
+dicionário de retorno da versão anterior: monta a sessão efêmera, roda o
+`Runner` e devolve o estado final.
 
 ### 2.3 Janela temporal
 
@@ -148,13 +179,16 @@ os testes de integração fixam a data.
 | Porta (`ports/`) | Métodos | Adapters (`adapters/`) | Selecionado por |
 | :--- | :--- | :--- | :--- |
 | `SellerDataPort` (`seller_data.py`) | `ler_performance`, `ler_seller` | `CsvMockSellerAdapter` (`mock_seller_data.py`), `BigQuerySellerAdapter` (`bigquery_adapter.py`) | `DW_BACKEND` |
-| `LLMPort` (`llm_port.py`) | `interpretar`, `redigir` | `MockLLMAdapter`, `VertexAIAdapter` (`vertex_ai_adapter.py`) | `LLM_BACKEND` |
+| — (modelo do framework) | `BaseLlm.generate_content_async` | `MockKamLlm` (`adapters/adk_llm.py`), `Gemini` do ADK | `LLM_BACKEND` |
 | `RendererPort` (`renderer_port.py`) | `renderizar` | `MockRenderer`, `JinjaCardRenderer`, `PlaywrightCardRenderer` (`card_renderer.py`) | `RENDERER_BACKEND` |
 | `SessionStorePort` (`session_store.py`) | `ler`, `dono_da_sessao`, `ler_ou_criar`, `gravar`, `apagar` | `MemorySessionStore`, `FirestoreSessionStore` | `MEMORY_BACKEND` |
 
 A resolução fica em `adapters/factory.py` (`build_seller_data_port`,
-`build_llm_port`, `build_renderer_port`, `build_session_store_port`). Valor
+`build_llm_model`, `build_renderer_port`, `build_session_store_port`). Valor
 inválido de variável derruba a inicialização com a lista de opções aceitas.
+
+O modelo de linguagem não é mais uma porta: com o Google ADK ele é um
+`BaseLlm`, resolvido por `build_llm_model` em `adapters/adk_llm.py`.
 
 ### 3.2 Modos de execução
 
@@ -168,10 +202,12 @@ Cada porta tem dois modos: um local/determinístico e um real.
   `SELECT *` parametrizado por `id_seller` e janela inclusiva.
 
 **`LLM_BACKEND`**
-- `mock` — `MockLLMAdapter.interpretar` usa `rotear()`; `redigir` usa
-  `_redigir_por_template` (texto por intenção, sem rede).
-- `vertexai` — `VertexAIAdapter` usa o SDK `google-genai` com
-  `response_schema` (Structured Output) e `temperature=0.0`.
+- `mock` — `MockKamLlm` (`BaseLlm`): interpreta por `rotear()` e redige por
+  `redigir_por_template` (texto por intenção, sem rede). Roda no mesmo
+  `Workflow` e no mesmo `Runner` do modo real.
+- `vertexai` — `google.adk.models.Gemini` com `client_kwargs` apontando para
+  `GOOGLE_CLOUD_PROJECT`/`GCP_LOCATION`; o `output_schema` do `LlmAgent` vira
+  Structured Output no `google-genai`.
 
 **`RENDERER_BACKEND`**
 - `mock` — `MockRenderer` devolve `None`; `card_png_base64` fica `null`.
@@ -362,18 +398,21 @@ prompt não é verificável, comparação de números é.
 - `skus_auditados` descarta códigos de SKU (inclusive puramente numéricos, como
   `206-0246-068-6`) para que o validador não os leia como valores.
 - `validar_sem_vazamento(texto)` rejeita termos internos (`_TERMOS_INTERNOS`:
-  BigQuery, SQL, JSON, pipeline, prompt, fallback, validador, especialista) e
-  blocos de código.
+  BigQuery, SQL, JSON, pipeline, prompt, fallback, validador, especialista, ADK)
+  e blocos de código.
 
 A redação que viola qualquer uma das duas checagens é descartada e substituída
-pelo texto determinístico da intenção (`_redigir` em `agents/graph.py`).
+pelo texto determinístico da intenção. A checagem roda no
+`after_model_callback` (`auditar_redacao` em `agents/adk_pipeline.py`), que
+devolve um `LlmResponse` novo: o texto reprovado não é emitido nem
+parcialmente.
 
 ### 5.5 Memória multi-turno
 
 A rota mantém os últimos `MAX_TURNOS_MEMORIA = 6` pares pergunta/resposta na
 sessão (chave `turnos`). `ContextoRedacao.turnos` os leva ao modelo como
 **referência de assunto**, não instrução. Para resolver "desse produto", o
-grafo usa:
+pipeline usa:
 
 - `MAX_SKUS_CONTEXTO = 15` — os SKUs de maior GMV mais qualquer SKU citado na
   mensagem atual ou nos turnos recentes (`_skus_relevantes`);
@@ -397,7 +436,7 @@ proíbe gerar código, script, comando ou tabela técnica. `validar_sem_vazament
 | Método | Rota | Descrição |
 | :--- | :--- | :--- |
 | `GET` | `/health` | Backends em uso e dependências indisponíveis |
-| `POST` | `/chat` | Executa o grafo para o seller da sessão |
+| `POST` | `/chat` | Executa o pipeline ADK para o seller da sessão |
 | `GET` | `/` | 307 para `/simulador` |
 | `GET` | `/simulador` | Página HTML do simulador de WhatsApp |
 
@@ -494,7 +533,7 @@ real.
 
 - `tests/unit/` — não dependem das fixtures; constroem CSVs sintéticos em
   diretório temporário. Cobrem domínio (guardrails, agregação, diagnóstico,
-  simulação), portas, adapters, grafo, prompts, empacotamento e API.
+  simulação), portas, adapters, pipeline ADK, prompts, empacotamento e API.
 - `tests/integration/` — usam as fixtures reais e **se auto-pulam** quando
   elas faltam ou quando não há ADC (`DW_BACKEND=bigquery`). Compara BigQuery ×
   fixtures campo a campo e exercita o chat com card.

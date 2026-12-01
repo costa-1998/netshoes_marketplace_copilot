@@ -1,13 +1,12 @@
-"""Porta de modelo de linguagem (design D1/D2).
+"""DTOs do contexto auditado entregue ao modelo (change 012, design D9).
 
-O contrato separa **interpretação** (intenção e ferramenta) de **redação**
-(texto consultivo). Nenhuma das duas recebe ou devolve ``id_seller``: o seller
-vem sempre do estado da execução.
+Estes modelos descrevem **o que o modelo enxerga**, não o framework que o
+chama. Antes viviam junto da ``LLMPort``; com a migração para o Google ADK a
+porta deixa de existir, mas o formato do contexto continua sendo o contrato
+entre as ferramentas determinísticas e os agentes.
 """
 
 from __future__ import annotations
-
-from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -98,10 +97,10 @@ class ContextoRedacao(BaseModel):
     turnos: tuple[TurnoConversa, ...] = ()
 
 
-@runtime_checkable
-class LLMPort(Protocol):
-    """Contrato de interpretação e redação por modelo de linguagem."""
-
-    def interpretar(self, mensagem: str) -> InterpretacaoMensagem: ...
-
-    def redigir(self, contexto: ContextoRedacao) -> RedacaoResposta: ...
+__all__ = [
+    "ContextoRedacao",
+    "InterpretacaoMensagem",
+    "RedacaoResposta",
+    "SkuNoContexto",
+    "TurnoConversa",
+]

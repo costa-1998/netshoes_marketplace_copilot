@@ -7,7 +7,15 @@ Permite que o copiloto interprete a pergunta do seller e redija a resposta em li
 
 ### Requirement: Fronteira numérica do modelo de linguagem
 
-O modelo de linguagem SHALL atuar apenas na interpretação da intenção, na escolha da ferramenta e na redação do texto em português. Valores numéricos, resultados de guardrail e a composição do Top 3 SHALL vir exclusivamente das ferramentas determinísticas, e o texto produzido pelo modelo SHALL NOT introduzir, alterar ou omitir valores.
+O modelo de linguagem SHALL atuar apenas na interpretação da intenção, na escolha
+da ferramenta e na redação do texto em português. Valores numéricos, resultados
+de guardrail e a composição do Top 3 SHALL vir exclusivamente das ferramentas
+determinísticas, e o texto produzido pelo modelo SHALL NOT introduzir, alterar ou
+omitir valores.
+
+A validação SHALL ocorrer sobre a saída do modelo antes de ela compor a resposta
+ao seller, de modo que um texto reprovado SHALL NOT ser emitido nem
+temporariamente.
 
 #### Scenario: Números da resposta vêm das ferramentas
 
@@ -29,7 +37,12 @@ O modelo de linguagem SHALL atuar apenas na interpretação da intenção, na es
 
 ### Requirement: Interpretação estruturada da mensagem
 
-A interpretação da mensagem SHALL produzir uma saída estruturada e validada, contendo a intenção reconhecida e a ferramenta a executar. Uma saída que não satisfaça o contrato SHALL NOT ser usada para prosseguir no fluxo.
+A interpretação da mensagem SHALL produzir uma saída estruturada e validada,
+contendo a intenção reconhecida e a ferramenta a executar. Uma saída que não
+satisfaça o contrato SHALL NOT ser usada para prosseguir no fluxo.
+
+A interpretação SHALL ser produzida por um agente do framework de orquestração,
+com o contrato estruturado declarado no próprio agente.
 
 #### Scenario: Interpretação válida
 
@@ -50,7 +63,9 @@ A interpretação da mensagem SHALL produzir uma saída estruturada e validada, 
 
 ### Requirement: LLM indisponível degrada sem quebrar a resposta
 
-Quando o backend de LLM está configurado como local ou quando a chamada ao provedor falha, o fluxo SHALL concluir pelo caminho determinístico, produzindo resposta válida sem erro ao usuário.
+Quando o backend de LLM está configurado como local ou quando a chamada ao
+provedor falha, o fluxo SHALL concluir pelo caminho determinístico, produzindo
+resposta válida sem erro ao usuário.
 
 #### Scenario: Backend local
 
@@ -76,7 +91,12 @@ A ferramenta escolhida pelo modelo SHALL receber o identificador do seller do es
 
 ### Requirement: Seleção de backend de LLM por configuração
 
-O sistema SHALL selecionar a implementação de LLM a partir da configuração, aceitando apenas os valores suportados, e SHALL falhar na inicialização quando o valor configurado está fora do conjunto aceito.
+O sistema SHALL selecionar a implementação de LLM a partir da configuração,
+aceitando apenas os valores suportados, e SHALL falhar na inicialização quando o
+valor configurado está fora do conjunto aceito.
+
+As implementações SHALL ser modelos do framework de orquestração, de modo que o
+modo local e o modo remoto executem o mesmo fluxo.
 
 #### Scenario: Backend válido
 
@@ -464,14 +484,18 @@ resposta SHALL redirecionar para o foco comercial, sem expor a arquitetura.
 ### Requirement: Instruções do modelo carregadas de arquivos declarados
 
 As system instructions do modelo SHALL residir em arquivos de texto do pacote
-distribuído, e SHALL ser carregadas por meio do mecanismo de recursos do
-pacote — não por caminho relativo ao arquivo Python.
+distribuído, e SHALL ser carregadas por meio do mecanismo de recursos do pacote
+— não por caminho relativo ao arquivo Python.
 
 A carga SHALL falhar de forma explícita e nomeada quando o recurso estiver
 ausente ou vazio, em vez de produzir uma instrução vazia em tempo de execução.
 
-Cada instrução SHALL manter os placeholders dinâmicos que o chamador preenche,
-e a carga SHALL validar que eles estão presentes.
+Cada instrução SHALL manter os placeholders dinâmicos que o chamador preenche, e
+a carga SHALL validar que eles estão presentes.
+
+O texto carregado SHALL ser entregue aos agentes já formatado, e SHALL NOT ser
+submetido a nova interpolação de template pelo framework, para que o contexto
+auditado — que contém chaves — não seja interpretado como variável.
 
 #### Scenario: Instruções carregadas do pacote
 
@@ -516,3 +540,54 @@ build. A presença SHALL ser verificável sem executar a aplicação.
 - **WHEN** o projeto ignora arquivos de texto por regra de VCS
 - **THEN** os arquivos de instrução continuam no pacote
 - **AND** a garantia vem da declaração, não do backend de build
+
+### Requirement: Auditoria aplicada sobre a saída do modelo
+
+A saída do modelo SHALL ser submetida à validação de vazamento e à validação
+numérica antes de compor a resposta ao seller. A validação SHALL ocorrer dentro
+do fluxo de execução, no ponto em que a resposta do modelo é recebida.
+
+Quando a validação reprovar o texto, a resposta SHALL ser substituída pela
+resposta determinística da intenção, e o texto reprovado SHALL NOT ser emitido
+como resposta do turno.
+
+A reprovação SHALL ser registrada para diagnóstico interno, identificada pelo
+identificador de correlação do turno.
+
+#### Scenario: Texto reprovado não é emitido
+
+- **WHEN** a redação do modelo cita número fora do conjunto auditado
+- **THEN** o texto é substituído antes de compor a resposta
+- **AND** o seller recebe a resposta determinística da intenção
+
+#### Scenario: Texto aprovado segue adiante
+
+- **WHEN** a redação do modelo respeita a fronteira numérica e não expõe termo interno
+- **THEN** o texto do modelo compõe a resposta ao seller
+- **AND** nenhuma substituição ocorre
+
+#### Scenario: Reprovação registrada
+
+- **WHEN** uma redação é substituída
+- **THEN** o motivo da substituição é registrado no log
+- **AND** o identificador de correlação do turno acompanha o registro
+
+### Requirement: Agentes do framework com instruções externas
+
+Os agentes do framework de orquestração SHALL usar as instruções carregadas dos
+arquivos de texto do pacote, e SHALL NOT embutir instrução de negócio no código.
+
+O agente de interpretação SHALL declarar o contrato estruturado de saída, e o
+agente de redação SHALL receber o contexto auditado do turno.
+
+#### Scenario: Agente de interpretação com contrato
+
+- **WHEN** o agente de interpretação é acionado
+- **THEN** sua instrução vem do arquivo de texto do pacote
+- **AND** a saída é validada contra o contrato estruturado
+
+#### Scenario: Agente de redação com contexto auditado
+
+- **WHEN** o agente de redação é acionado
+- **THEN** sua instrução vem do arquivo de texto do pacote
+- **AND** o contexto auditado do turno está presente no prompt enviado ao modelo

@@ -57,7 +57,17 @@ INTENCOES: dict[str, tuple[str, ...]] = {
         "estoque desse",
         "1p",
     ),
-    "diagnostico": ("diagnostico", "diagnóstico", "gargalo", "problema", "vendas"),
+    "diagnostico": (
+        "diagnostico",
+        "diagnóstico",
+        "gargalo",
+        "problema",
+        "vendas",
+        # "quais são minhas maiores oportunidades hoje?" é o pedido de
+        # diagnóstico em linguagem de mentor, não uma consulta de catálogo.
+        "oportunidade",
+        "oportunidades",
+    ),
     "preco": ("preco", "preço", "buybox", "buy box", "concorrente"),
     "estoque": ("estoque", "ruptura", "reposicao", "reposição", "cobertura"),
     "funil": ("funil", "checkout", "carrinho", "conversao", "conversão", "cancelamento"),
@@ -80,6 +90,24 @@ INTENCOES: dict[str, tuple[str, ...]] = {
 }
 
 ESPECIALISTA_PADRAO = "padrao"
+
+#: Intenções que o modelo pode devolver, na ordem em que o prompt as apresenta.
+#: É o contrato da interpretação estruturada: a saída do modelo é validada
+#: contra este conjunto antes de selecionar a rota (design D3).
+INTENCOES_DO_CONTRATO: tuple[str, ...] = (
+    "ficha_tecnica",
+    "catalogo_sku",
+    "diagnostico",
+    "preco",
+    "estoque",
+    "funil",
+    "conversa",
+    ESPECIALISTA_PADRAO,
+)
+
+#: Ferramentas determinísticas que o modelo pode escolher. Qualquer outra é
+#: saída fora do contrato e o roteamento recai na regra determinística.
+FERRAMENTAS_CONHECIDAS: frozenset[str] = frozenset({"diagnosticar_catalogo", "simular_preco_sku"})
 
 #: Códigos de SKU no texto: blocos alfanuméricos separados por hífen, com ao
 #: menos um dígito. Cobre ``C79-1588-010-38`` e ``206-0246-068-6``.

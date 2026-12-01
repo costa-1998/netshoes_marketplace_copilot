@@ -50,18 +50,19 @@ def test_porta_sessao_e_unica_por_aplicacao() -> None:
     assert TestClient(app)  # a app sobe com o store já resolvido
 
 
-def test_porta_llm_mock() -> None:
-    from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter
-    from kam_agent.api.dependencies import obter_porta_llm
+def test_modelo_llm_mock() -> None:
+    from kam_agent.adapters.adk_llm import MockKamLlm
+    from kam_agent.adapters.factory import build_llm_model
 
-    assert isinstance(obter_porta_llm(Settings(llm_backend="mock")), MockLLMAdapter)
+    assert isinstance(build_llm_model(Settings(llm_backend="mock")), MockKamLlm)
 
 
-def test_porta_llm_vertexai() -> None:
-    from kam_agent.adapters.vertex_ai_adapter import VertexAIAdapter
-    from kam_agent.api.dependencies import obter_porta_llm
+def test_modelo_llm_vertexai() -> None:
+    from google.adk.models import Gemini
 
-    assert isinstance(obter_porta_llm(Settings(llm_backend="vertexai")), VertexAIAdapter)
+    from kam_agent.adapters.factory import build_llm_model
+
+    assert isinstance(build_llm_model(Settings(llm_backend="vertexai")), Gemini)
 
 
 def test_porta_renderer_mock() -> None:
