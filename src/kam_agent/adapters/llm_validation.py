@@ -141,6 +141,62 @@ def _permitido(valor: float, permitidos: Iterable[float]) -> bool:
     return False
 
 
+#: Termos de arquitetura que jamais podem chegar ao seller (design D5 da 010).
+#: Correspondência por palavra inteira: "capital" não casa "api".
+_TERMOS_INTERNOS: frozenset[str] = frozenset(
+    {
+        "bigquery",
+        "sql",
+        "json",
+        "pipeline",
+        "prompt",
+        "lente",
+        "lentes",
+        "comercial_",
+        "especialista",
+        "fallback",
+        "validador",
+        "langgraph",
+        "api",
+        "endpoint",
+        "backend",
+        "firestore",
+        "vertex",
+        "gemini",
+        "llm",
+        "schema",
+        "token",
+    }
+)
+
+#: Bloco de código em markdown — sinal de resposta fora do papel consultivo.
+_PADRAO_BLOCO_CODIGO = re.compile(r"```|`[^`\n]+`")
+_PADRAO_PALAVRA = re.compile(r"[A-Za-zÀ-ÿ_]+")
+
+
+def termos_internos_na_redacao(texto: str) -> tuple[str, ...]:
+    """Termos internos presentes no texto, para auditoria do motivo."""
+    encontrados: list[str] = []
+    for palavra in _PADRAO_PALAVRA.findall(texto or ""):
+        normalizada = palavra.lower()
+        if normalizada in _TERMOS_INTERNOS:
+            encontrados.append(normalizada)
+    return tuple(encontrados)
+
+
+def validar_sem_vazamento(texto: str) -> tuple[bool, tuple[str, ...]]:
+    """Reprova redação que exponha arquitetura ou produza código (D5 da 010).
+
+    Instrução de prompt não é verificável; comparação de termos é. Devolve
+    ``(valido, termos)``. O filtro é conservador: prefere descartar uma redação
+    boa a deixar vazar detalhe interno.
+    """
+    termos = list(termos_internos_na_redacao(texto))
+    if _PADRAO_BLOCO_CODIGO.search(texto or ""):
+        termos.append("bloco_de_codigo")
+    return (not termos, tuple(termos))
+
+
 def validar_numeros_da_redacao(
     texto: str,
     valores_permitidos: Iterable[float],

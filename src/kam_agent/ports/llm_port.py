@@ -54,14 +54,22 @@ class SkuNoContexto(BaseModel):
 
     sku: str
     nome: str | None = None
+    categoria_curva: str | None = None
     gmv: float | None = None
     gmv_formatado: str | None = None
     unidades: float | None = None
     preco: float | None = None
     preco_formatado: str | None = None
     estoque: float | None = None
+    margem: float | None = None
     margem_formatada: str | None = None
+    rentabilidade: float | None = None
+    rentabilidade_formatada: str | None = None
     tem_1p: bool = False
+    #: Gargalo e impacto do diagnóstico já calculado para este SKU (D4 da 010).
+    gargalo_principal: str | None = None
+    impacto_estimado: float | None = None
+    impacto_formatado: str | None = None
 
 
 class ContextoRedacao(BaseModel):
@@ -84,6 +92,9 @@ class ContextoRedacao(BaseModel):
     #: pergunta do turno anterior, que é o último texto que enxerga.
     mensagem: str | None = None
     skus: tuple[SkuNoContexto, ...] = ()
+    #: SKU sobre o qual a pergunta incide (ficha técnica, consulta pontual).
+    #: Explícito para não depender da ordem da lista, que é por GMV.
+    sku_foco: SkuNoContexto | None = None
     turnos: tuple[TurnoConversa, ...] = ()
 
 

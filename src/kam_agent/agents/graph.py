@@ -17,7 +17,7 @@ from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
-from kam_agent.adapters.llm_validation import validar_numeros_da_redacao
+from kam_agent.adapters.llm_validation import validar_numeros_da_redacao, validar_sem_vazamento
 from kam_agent.agents.router import (
     ESPECIALISTA_PADRAO,
     INTENCOES,
@@ -26,9 +26,11 @@ from kam_agent.agents.router import (
 )
 from kam_agent.agents.state import EstadoAgente, validar_estado
 from kam_agent.apresentacao import (
+    FICHA_INDISPONIVEL,
     ROTULO_ACAO,
     ROTULO_GARGALO,
     conversao_agregada,
+    ficha_tecnica,
     formatar_moeda,
     formatar_percentual,
     gmv_agregado,
@@ -69,6 +71,7 @@ INTENCAO_PRECO = "preco"
 #: Intenções que respondem pergunta pontual, sem lista de Top 3 (D1/D7 da 009).
 INTENCAO_CATALOGO = "catalogo_sku"
 INTENCAO_CONVERSA = "conversa"
+INTENCAO_FICHA = "ficha_tecnica"
 
 #: Intenções que anexam card PNG (D6 da 009). Resumo de vendas cai em
 #: ``diagnostico``, que já está aqui — não existe intenção ``resumo`` própria.
@@ -397,6 +400,9 @@ def _valores_auditados(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> 
             (sku.preco, sku.preco_formatado),
             (sku.estoque, None),
             (sku.unidades, None),
+            (sku.margem, sku.margem_formatada),
+            (sku.rentabilidade, sku.rentabilidade_formatada),
+            (sku.impacto_estimado, sku.impacto_formatado),
         ):
             if bruto is not None:
                 valores.append(bruto)
@@ -473,15 +479,25 @@ def _skus_relevantes(estado: EstadoAgente) -> tuple[SkuNoContexto, ...]:
             selecionados.append(consolidado)
             presentes.add(identidade)
 
-    return tuple(_sku_do_contexto(c) for c in selecionados)
+    diagnosticos = {(d.sku_filho or d.sku_pai): d for d in (estado.get("diagnosticos") or ())}
+    return tuple(
+        _sku_do_contexto(c, diagnosticos.get(c.sku_filho or c.sku_pai)) for c in selecionados
+    )
 
 
-def _sku_do_contexto(consolidado) -> SkuNoContexto:
-    """Achata um consolidado no DTO de catálogo, com valores nas duas formas."""
+def _sku_do_contexto(consolidado, diagnostico=None) -> SkuNoContexto:
+    """Achata um consolidado no DTO de catálogo, com valores nas duas formas.
+
+    O gargalo e o impacto vêm do diagnóstico já calculado (D4 da 010): o
+    contexto não recomputa nada, só transporta o que a ferramenta decidiu.
+    """
     identidade = consolidado.sku_filho or consolidado.sku_pai
+    impacto = getattr(diagnostico, "impacto_mensal_estimado", None)
+    gargalo = getattr(diagnostico, "gargalo", None)
     return SkuNoContexto(
         sku=identidade,
         nome=consolidado.nome_produto,
+        categoria_curva=consolidado.categoria_curva,
         gmv=consolidado.receita_faturada,
         gmv_formatado=(
             formatar_moeda(consolidado.receita_faturada)
@@ -494,12 +510,22 @@ def _sku_do_contexto(consolidado) -> SkuNoContexto:
             formatar_moeda(consolidado.preco_por) if consolidado.preco_por is not None else None
         ),
         estoque=consolidado.estoque,
+        margem=consolidado.margem,
         margem_formatada=(
+            formatar_moeda(consolidado.margem) if consolidado.margem is not None else None
+        ),
+        rentabilidade=consolidado.rentabilidade,
+        rentabilidade_formatada=(
             formatar_percentual(consolidado.rentabilidade)
             if consolidado.rentabilidade is not None
             else None
         ),
         tem_1p=bool(consolidado.tem_1p),
+        gargalo_principal=(
+            ROTULO_GARGALO.get(gargalo.value, gargalo.value) if gargalo is not None else None
+        ),
+        impacto_estimado=impacto,
+        impacto_formatado=(formatar_moeda(impacto) if impacto is not None else None),
     )
 
 
@@ -519,6 +545,7 @@ def _contexto_redacao(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> C
         intencao=estado.get("especialista"),
         mensagem=estado.get("mensagem"),
         skus=_skus_relevantes(estado),
+        sku_foco=_sku_da_ficha(estado, _skus_relevantes(estado)),
         turnos=tuple(estado.get("turnos") or ()),
     )
 
@@ -534,6 +561,8 @@ def _texto_deterministico(
     simulação caem no template de Top recomendações.
     """
     intencao = estado.get("especialista")
+    if intencao == INTENCAO_FICHA:
+        return _texto_ficha(estado)
     if intencao == INTENCAO_CATALOGO:
         return _texto_catalogo(estado)
     if intencao == INTENCAO_CONVERSA:
@@ -575,6 +604,36 @@ def _texto_catalogo(estado: EstadoAgente) -> str:
     return "\n".join(linhas)
 
 
+def _sku_da_ficha(estado: EstadoAgente, skus: tuple[SkuNoContexto, ...]) -> SkuNoContexto | None:
+    """SKU referido pela ficha: o citado na mensagem/turno anterior, senão o maior GMV.
+
+    A busca é do mais recente para o mais antigo: "desse produto" aponta para o
+    último SKU que o seller mencionou, não para o primeiro da conversa.
+    """
+    if not skus:
+        return None
+
+    # Do turno mais recente para o mais antigo, e a mensagem atual primeiro.
+    textos = [estado.get("mensagem") or ""] + [
+        turno.texto for turno in reversed(estado.get("turnos") or ()) if turno.papel == "seller"
+    ]
+    por_codigo = {sku.sku.lower(): sku for sku in skus}
+    for texto in textos:
+        for token in _PADRAO_TOKEN.findall(texto):
+            candidato = por_codigo.get(token.lower())
+            if candidato is not None:
+                return candidato
+    return skus[0]
+
+
+def _texto_ficha(estado: EstadoAgente) -> str:
+    """Fallback determinístico da ficha técnica, no mesmo formato estruturado."""
+    sku = _sku_da_ficha(estado, _skus_relevantes(estado))
+    if sku is None:
+        return FICHA_INDISPONIVEL
+    return ficha_tecnica(sku)
+
+
 def _texto_conversa(estado: EstadoAgente) -> str:
     """Fallback de saudação/dúvida geral (D7 da 009)."""
     seller = estado.get("seller")
@@ -607,6 +666,15 @@ def _redigir(
         )
         return _texto_deterministico(estado, top3, total_bloqueadas)
 
+    sem_vazamento, termos = validar_sem_vazamento(texto)
+    if not sem_vazamento:
+        logger.warning(
+            "Redação expôs termo interno %s; usando fallback da intenção (correlation_id=%s)",
+            termos,
+            estado.get("correlation_id"),
+        )
+        return _texto_deterministico(estado, top3, total_bloqueadas)
+
     valido, inventados = validar_numeros_da_redacao(
         texto,
         _valores_auditados(estado, top3),
@@ -623,7 +691,11 @@ def _redigir(
 
     # A nota 1P explica a ausência de recomendação de preço — faz sentido no
     # diagnóstico, não numa consulta de catálogo (D7 da 009).
-    if estado.get("especialista") in (INTENCAO_CATALOGO, INTENCAO_CONVERSA):
+    if estado.get("especialista") in (
+        INTENCAO_CATALOGO,
+        INTENCAO_FICHA,
+        INTENCAO_CONVERSA,
+    ):
         return texto
     return texto + _nota_1p(estado.get("registros") or ())
 

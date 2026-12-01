@@ -17,6 +17,24 @@ from kam_agent.domain.enums import TipoGargalo
 #: ``catalogo_sku`` responde pergunta sobre produto/SKU/ranking/estoque/1P.
 #: ``conversa`` cobre saudação e dúvida geral sem termo de dados.
 INTENCOES: dict[str, tuple[str, ...]] = {
+    # Ficha técnica vem antes de catalogo_sku: "ficha técnica desse produto"
+    # casa as duas, e a específica deve vencer (D3 da 010).
+    "ficha_tecnica": (
+        "ficha tecnica",
+        "ficha técnica",
+        "raio-x",
+        "raio x",
+        "raiox",
+        "detalhes dele",
+        "detalhes desse",
+        "detalhes do produto",
+        "detalhes daquele",
+        "me da os dados",
+        "me dá os dados",
+        "me passa os dados",
+        "informacoes do produto",
+        "informações do produto",
+    ),
     "catalogo_sku": (
         "qual meu principal produto",
         "principal produto",
@@ -81,12 +99,19 @@ def rotear(mensagem: str) -> str:
     """
     texto = (mensagem or "").lower()
 
+    # Ficha técnica é checada antes do código de SKU: "ficha técnica do SKU X"
+    # tem código, mas o pedido é a ficha, não a consulta genérica (D3 da 010).
+    if any(palavra in texto for palavra in INTENCOES["ficha_tecnica"]):
+        return "ficha_tecnica"
+
     # Código de SKU explícito é sinal forte de consulta de catálogo, mesmo que
     # a mensagem traga outra palavra-chave ("qual o estoque do SKU 206-...").
     if _tem_codigo_de_sku(texto):
         return "catalogo_sku"
 
     for especialista, palavras in INTENCOES.items():
+        if especialista == "ficha_tecnica":
+            continue
         if any(palavra in texto for palavra in palavras):
             return especialista
     return ESPECIALISTA_PADRAO
@@ -95,9 +120,10 @@ def rotear(mensagem: str) -> str:
 def gargalos_por_especialista(especialista: str) -> tuple[TipoGargalo, ...]:
     """Gargalos que o especialista investiga.
 
-    ``catalogo_sku`` e ``conversa`` não investigam gargalo: devolvem ``()``, e
-    o chamador interpreta vazio como "não filtrar" — as recomendações seguem
-    sendo calculadas no estado, mas não são apresentadas nessas intenções.
+    ``catalogo_sku``, ``ficha_tecnica`` e ``conversa`` não investigam gargalo:
+    devolvem ``()``, e o chamador interpreta vazio como "não filtrar" — as
+    recomendações seguem sendo calculadas no estado, mas não são apresentadas
+    nessas intenções.
     """
     mapa = {
         "diagnostico": (

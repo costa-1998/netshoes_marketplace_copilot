@@ -71,3 +71,70 @@ def rentabilidade_agregada(consolidados: Iterable) -> float | None:
     if receita <= 0:
         return None
     return margem / receita
+
+
+# --- Ficha técnica do SKU (change 010, D6) ---------------------------------
+
+
+def diagnostico_comercial(sku) -> str:
+    """Uma frase comercial direta sobre o SKU, com as lentes em silêncio.
+
+    Recebe um ``SkuNoContexto`` por duck typing para o módulo seguir sem
+    depender de ``ports`` — a ordem de checagem é a prioridade das lentes:
+    1P antes de ruptura (não se repõe o que a Netshoes já tem), ruptura antes
+    de impacto (o risco imediato vem primeiro).
+    """
+    if getattr(sku, "tem_1p", False):
+        return (
+            "Estoque 1P ativo: o foco aqui é disponibilidade e prazo, não redução "
+            "de preço — não vamos disputar a Buy Box com a própria Netshoes."
+        )
+    estoque = getattr(sku, "estoque", None)
+    if estoque is not None and estoque <= 5:
+        gmv = getattr(sku, "gmv_formatado", None)
+        receita = f" para um item de {gmv} de receita" if gmv else ""
+        return (
+            f"Atenção imediata: restam apenas {int(estoque)} unidades{receita}. "
+            "Reponha agora para não perder vendas por ruptura."
+        )
+    impacto = getattr(sku, "impacto_formatado", None)
+    if impacto:
+        return (
+            f"Corrija o gargalo e recupere até {impacto}/mês: cada dia parado é "
+            "receita que não entra."
+        )
+    return "Produto sem gargalo crítico no período. Mantenha o estoque e o preço atuais."
+
+
+def ficha_tecnica(sku) -> str:
+    """Card textual estruturado do SKU, no formato que o WhatsApp lê bem.
+
+    Campo ausente é omitido, nunca estimado (spec da 010). Usado pelo fallback
+    do grafo e pelo mock, para os dois não divergirem.
+    """
+    linhas = [f"Ficha técnica — {sku.nome or sku.sku}", f"SKU: {sku.sku}"]
+    if getattr(sku, "categoria_curva", None):
+        linhas.append(f"Curva: {sku.categoria_curva}")
+    if getattr(sku, "preco_formatado", None):
+        linhas.append(f"Preço atual: {sku.preco_formatado}")
+    if getattr(sku, "gmv_formatado", None):
+        linhas.append(f"Receita no período: {sku.gmv_formatado}")
+    if getattr(sku, "unidades", None) is not None:
+        linhas.append(f"Unidades vendidas: {int(sku.unidades)}")
+    if getattr(sku, "estoque", None) is not None:
+        linhas.append(f"Estoque atual: {int(sku.estoque)} un.")
+    if getattr(sku, "rentabilidade_formatada", None):
+        linhas.append(f"Rentabilidade: {sku.rentabilidade_formatada}")
+    linhas.append(f"Status 1P: {'ativo' if getattr(sku, 'tem_1p', False) else 'não'}")
+    if getattr(sku, "gargalo_principal", None):
+        linhas.append(f"Gargalo: {sku.gargalo_principal}")
+    if getattr(sku, "impacto_formatado", None):
+        linhas.append(f"Impacto estimado: {sku.impacto_formatado}/mês")
+    linhas.append("")
+    linhas.append(diagnostico_comercial(sku))
+    return "\n".join(linhas)
+
+
+FICHA_INDISPONIVEL = (
+    "Não encontrei esse produto no seu catálogo. Me passe o código do SKU que você quer analisar."
+)
