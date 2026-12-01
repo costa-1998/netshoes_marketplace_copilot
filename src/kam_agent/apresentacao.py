@@ -138,3 +138,23 @@ def ficha_tecnica(sku) -> str:
 FICHA_INDISPONIVEL = (
     "Não encontrei esse produto no seu catálogo. Me passe o código do SKU que você quer analisar."
 )
+
+#: Nome neutro quando a origem não traz nome fantasia nem nome do seller.
+NOME_NEUTRO = "sua loja"
+
+
+def nome_exibicao(seller) -> str:
+    """Nome da loja para exibição: fantasia, depois seller, nunca o id.
+
+    O ``id_seller`` é identificador de leitura, não nome de loja: exibi-lo
+    ("Olá, 10026!") soaria a vazamento de sistema, e o seller não se reconhece.
+    """
+    if seller is None:
+        return NOME_NEUTRO
+    fantasia = getattr(seller, "nome_fantasia", None)
+    if fantasia and str(fantasia).strip():
+        return str(fantasia).strip()
+    nome = getattr(seller, "nome_seller", None)
+    if nome and str(nome).strip():
+        return str(nome).strip()
+    return NOME_NEUTRO

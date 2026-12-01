@@ -14,13 +14,20 @@ from kam_agent.adapters.card_renderer import chromium_disponivel
 from kam_agent.adapters.firestore_session import firestore_disponivel
 from kam_agent.agents.contexto import TurnoConversa
 from kam_agent.agents.graph import executar
+from kam_agent.agents.outreach import iniciar_contato_proativo, ler_plano_da_sessao
 from kam_agent.api.dependencies import (
     obter_porta_dados,
     obter_porta_renderer,
     obter_porta_sessao,
     obter_settings,
 )
-from kam_agent.api.schemas import RequisicaoChat, RespostaChat, RespostaHealth
+from kam_agent.api.schemas import (
+    GargaloResumo,
+    RequisicaoChat,
+    RespostaChat,
+    RespostaHealth,
+    RespostaOutreach,
+)
 from kam_agent.config import Settings
 from kam_agent.domain.exceptions import SellerNaoEncontrado
 from kam_agent.ports.renderer_port import RendererPort
@@ -191,6 +198,9 @@ def chat(
         data_referencia=date.today(),
         renderer=renderer,
         turnos=_ler_turnos(sessao, chave_sessao, id_seller),
+        # O plano proativo é o contexto do turno: com ele, a escolha do seller
+        # é resolvida e o aprofundamento usa o diagnóstico já auditado (013).
+        proativo=ler_plano_da_sessao(sessao, chave_sessao, id_seller),
     )
 
     if estado.get("erro"):
@@ -215,4 +225,46 @@ def chat(
         especialista=estado.get("especialista"),
         total_recomendacoes=len(estado.get("recomendacoes") or ()),
         card_png_base64=estado.get("card_png_base64"),
+    )
+
+
+@router.post("/outreach", response_model=RespostaOutreach)
+def outreach(
+    request: Request,
+    response: Response,
+    porta_dados: SellerDataPort = Depends(obter_porta_dados),
+    sessao: SessionStorePort = Depends(obter_porta_sessao),
+    renderer: RendererPort | None = Depends(obter_porta_renderer),
+    settings: Settings = Depends(obter_settings),
+    x_sessao: str | None = Header(default=None, alias="X-Sessao"),
+    x_seller: str | None = Header(default=None, alias="X-Seller-Id"),
+) -> RespostaOutreach:
+    """Inicia o contato proativo: diagnóstico, plano na sessão e mensagem.
+
+    Reusa as quatro regras de resolução de sessão do chat — inclusive a recusa
+    de sessão de outro seller — e não altera o contrato de ``POST /chat``.
+    """
+    correlation_id = request.headers.get("X-Correlation-Id", str(uuid.uuid4()))
+    chave_sessao, id_seller = _resolver_sessao(sessao, x_sessao, x_seller)
+
+    contato = iniciar_contato_proativo(
+        porta=porta_dados,
+        sessao=sessao,
+        id_seller=id_seller,
+        chave_sessao=chave_sessao,
+        data_referencia=date.today(),
+        settings=settings,
+        renderer=renderer,
+        correlation_id=correlation_id,
+    )
+
+    response.headers["X-Sessao"] = chave_sessao
+
+    return RespostaOutreach(
+        resposta=contato.resposta,
+        correlation_id=contato.correlation_id,
+        id_seller=contato.id_seller,
+        sessao_id=chave_sessao,
+        gargalos_resumo=[GargaloResumo(**g) for g in contato.gargalos_resumo()],
+        card_png_base64=contato.card_png_base64,
     )

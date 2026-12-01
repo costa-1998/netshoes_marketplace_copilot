@@ -13,6 +13,7 @@ from kam_agent.apresentacao import (
     formatar_moeda,
     formatar_percentual,
     gmv_agregado,
+    nome_exibicao,
     rentabilidade_agregada,
 )
 from kam_agent.ports.renderer_port import CardViewModel, RecomendacaoCard
@@ -78,7 +79,9 @@ def montar_view_model(estado: dict) -> CardViewModel | None:
     )
 
     return CardViewModel(
-        nome_seller=getattr(seller, "nome_seller", None) or (estado.get("id_seller") or "Seller"),
+        # Nome fantasia quando houver (change 013): o card é a vitrine da loja,
+        # e o nome que o seller reconhece é o da fachada.
+        nome_seller=nome_exibicao(seller),
         reputacao=(
             f"{seller.nota_reputacao:.1f}"
             if seller is not None and getattr(seller, "nota_reputacao", None) is not None

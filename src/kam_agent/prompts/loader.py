@@ -23,6 +23,9 @@ PACOTE_PROMPTS = "kam_agent.prompts"
 PLACEHOLDERS_ESPERADOS: dict[str, frozenset[str]] = {
     "router_instructions.txt": frozenset({"intencoes", "mensagem"}),
     "kam_consultative_instructions.txt": frozenset({"intencao", "pergunta", "contexto"}),
+    # Contato proativo (change 013): abertura pelo nome fantasia, gargalos já
+    # calculados e o contexto auditado do plano.
+    "outreach_instructions.txt": frozenset({"nome_fantasia", "gargalos", "contexto"}),
 }
 
 

@@ -43,6 +43,28 @@ FERRAMENTA_POR_INTENCAO: dict[str, str] = {
 }
 
 
+def redigir_proativo(contexto: ContextoRedacao) -> str:
+    """Redação determinística do contato proativo (change 013, design D3).
+
+    O modo local tem de produzir o **mesmo tipo** de texto do modo remoto: uma
+    abertura curta, com o nome da loja e o gancho de escolha. Devolver o
+    template consultivo aqui faria o mock divergir do real justamente no
+    caminho que esta change introduz.
+    """
+    from kam_agent.agents.proativo import texto_proativo
+
+    if contexto.plano_gargalo is not None:
+        # Turno de aprofundamento: entrega a estratégia do gargalo escolhido.
+        gargalo = contexto.plano_gargalo
+        produto = gargalo.produto or gargalo.sku or "seu produto"
+        linhas = [f"Fechado! Vamos no gargalo de {produto}."]
+        linhas.extend(gargalo.estrategia)
+        return "\n".join(linhas)
+
+    nome = contexto.nome_fantasia or contexto.nome_seller or "sua loja"
+    return texto_proativo(nome, contexto.gargalos_proativos)
+
+
 def redigir_por_template(contexto: ContextoRedacao) -> str:
     """Redação determinística do modo local (design D6, task 3.1).
 
@@ -50,6 +72,12 @@ def redigir_por_template(contexto: ContextoRedacao) -> str:
     Top recomendações (D7 da change 009). É o texto que o mock devolve — o
     mesmo de quando a redação vivia no adapter de porta.
     """
+    # Aprofundamento do gargalo escolhido (change 013): a resposta é o plano
+    # daquele gargalo, não o Top 3 genérico. A checagem vem primeiro porque o
+    # turno continua sendo reativo — o que muda é que o plano já está pronto.
+    if contexto.plano_gargalo is not None:
+        return redigir_proativo(contexto)
+
     if contexto.intencao == "ficha_tecnica":
         return _redigir_ficha(contexto)
     if contexto.intencao == "catalogo_sku":
@@ -164,7 +192,10 @@ class MockKamLlm(BaseLlm):
         if schema is InterpretacaoMensagem:
             return interpretacao_deterministica(self.contexto.mensagem).model_dump_json()
         if schema is RedacaoResposta:
-            texto = redigir_por_template(self.contexto.contexto)
+            if self.contexto.contexto.modo == "proativo":
+                texto = redigir_proativo(self.contexto.contexto)
+            else:
+                texto = redigir_por_template(self.contexto.contexto)
             return RedacaoResposta(texto=texto).model_dump_json()
         # Saída livre não é usada pelo pipeline; devolve texto vazio explícito em
         # vez de inventar conteúdo.
@@ -219,17 +250,26 @@ def preencher_mensagem(modelo: BaseLlm, mensagem: str) -> None:
     não reinterpretarem texto formatado. Para modelos remotos não há nada a
     fazer: eles leem o prompt.
     """
-    if isinstance(modelo, MockKamLlm):
-        modelo.contexto.mensagem = mensagem
-    elif isinstance(modelo, PortaLegadaLlm):
+    # Verificação estrutural, e não ``isinstance``: um ``importlib.reload``
+    # deste módulo troca as classes, e quem criou o modelo guardou a referência
+    # antiga — o ``isinstance`` falharia e o mock redigiria sem contexto.
+    #
+    # O discriminador é o ``ContextoMock`` aninhado: ele tem ``mensagem`` **e**
+    # ``contexto``. ``ContextoRedacao`` também tem ``mensagem``, então testar só
+    # isso confundiria os dois e tentaria escrever num modelo congelado.
+    aninhado = getattr(modelo, "contexto", None)
+    if aninhado is not None and hasattr(aninhado, "contexto"):
+        aninhado.mensagem = mensagem
+    elif hasattr(modelo, "mensagem"):
         modelo.mensagem = mensagem
 
 
 def preencher_contexto(modelo: BaseLlm, contexto: ContextoRedacao) -> None:
     """Entrega ao modelo local o contexto auditado do turno."""
-    if isinstance(modelo, MockKamLlm):
-        modelo.contexto.contexto = contexto
-    elif isinstance(modelo, PortaLegadaLlm):
+    alvo = getattr(modelo, "contexto", None)
+    if alvo is not None and hasattr(alvo, "contexto"):
+        alvo.contexto = contexto
+    elif hasattr(modelo, "contexto"):
         modelo.contexto = contexto
 
 
@@ -290,5 +330,6 @@ __all__ = [
     "preencher_contexto",
     "preencher_mensagem",
     "redigir_por_template",
+    "redigir_proativo",
     "vertex_ai_disponivel",
 ]

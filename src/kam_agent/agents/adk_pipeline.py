@@ -188,6 +188,17 @@ def no_mapear(ctx: Any, node_input: Any) -> None:
     """
     estado = _estado_da(ctx)
 
+    # Aprofundamento proativo (change 013): o seller escolheu um gargalo do
+    # plano. A escolha foi resolvida deterministicamente na fachada, e a rota
+    # é a do especialista daquele gargalo — o modelo não decide qual plano
+    # aplicar, do mesmo modo que não escolhe o SKU da simulação.
+    if estado.get("gargalo_foco") is not None:
+        intencao = _especialista_do_gargalo(estado)
+        ctx.state["especialista"] = intencao
+        ctx.state["ferramenta"] = "diagnosticar_catalogo"
+        ctx.route = intencao if intencao in INTENCOES_DO_CONTRATO else "diagnostico"
+        return
+
     # A interpretação chega como ``node_input``: o ADK entrega o retorno do nó
     # anterior ao seguinte. O estado é o fallback, porque o ``output_key`` do
     # agente também pode tê-la gravado lá.
@@ -203,6 +214,30 @@ def no_mapear(ctx: Any, node_input: Any) -> None:
     ctx.state["especialista"] = intencao
     ctx.state["ferramenta"] = ferramenta
     ctx.route = intencao
+
+
+def _especialista_do_gargalo(estado: dict[str, Any]) -> str:
+    """Especialista que aprofunda o gargalo escolhido, pelo tipo do gargalo.
+
+    A rota de preço continua indo para a simulação — mas a simulação já está no
+    plano, e ``no_especialista`` a reconstrói de lá. O que muda é só o rótulo
+    do especialista, que decide o formato da resposta.
+    """
+    from kam_agent.agents.proativo import gargalo_do_plano
+    from kam_agent.domain.enums import TipoGargalo
+
+    gargalo = gargalo_do_plano(estado.get("proativo"), estado.get("gargalo_foco"))
+    if gargalo is None:
+        return "diagnostico"
+
+    por_tipo = {
+        TipoGargalo.PRECO_ACIMA_CONCORRENTE.value: "preco",
+        TipoGargalo.RUPTURA_CURVA_A.value: "estoque",
+        TipoGargalo.ATRITO_CHECKOUT.value: "funil",
+        TipoGargalo.CANCELAMENTO_ALTO.value: "funil",
+        TipoGargalo.LOGISTICA_PRAZO_FRETE.value: "diagnostico",
+    }
+    return por_tipo.get(gargalo.gargalo, "diagnostico")
 
 
 def no_consolidar_adk(ctx: Any, node_input: Any) -> None:
