@@ -20,6 +20,9 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
 TEMPLATE = "kam_agent/templates/recommendation_card.html"
+#: Página do simulador (change 008). Entra no wheel pela mesma declaração
+#: `artifacts`, e o caso abaixo garante que não ficou de fora.
+TEMPLATE_SIMULADOR = "kam_agent/templates/whatsapp_simulator.html"
 
 
 def _construir_wheel(origem: Path, destino: Path) -> Path:
@@ -102,3 +105,21 @@ def test_declaracao_de_templates_esta_no_pyproject() -> None:
 
 def test_template_existe_no_repositorio() -> None:
     assert (RAIZ / "src" / "kam_agent" / "templates" / "recommendation_card.html").is_file()
+
+
+def test_wheel_inclui_template_do_simulador(tmp_path: Path) -> None:
+    """A página do simulador precisa viajar no pacote para ser servida.
+
+    `GET /simulador` lê o arquivo do pacote instalado; se ele ficar fora do
+    wheel, a rota responde 500 na imagem publicada mesmo funcionando no
+    checkout.
+    """
+    wheel = _construir_wheel(RAIZ, tmp_path)
+    assert TEMPLATE_SIMULADOR in zipfile.ZipFile(wheel).namelist(), (
+        f"{TEMPLATE_SIMULADOR} não está no wheel. Verifique `artifacts` em "
+        "[tool.hatch.build.targets.wheel] do pyproject.toml."
+    )
+
+
+def test_template_do_simulador_existe_no_repositorio() -> None:
+    assert (RAIZ / "src" / "kam_agent" / "templates" / "whatsapp_simulator.html").is_file()

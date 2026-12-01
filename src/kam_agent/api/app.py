@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import uuid
+from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from kam_agent.adapters.factory import build_session_store_port
 from kam_agent.api.dependencies import obter_settings
@@ -17,6 +18,12 @@ from kam_agent.domain.exceptions import DomainError
 logger = logging.getLogger(__name__)
 
 _MENSAGEM_GENERICA = "Falha interna ao processar a solicitação."
+
+#: Template do simulador de conversa (change 008). Lido do pacote, não do
+#: checkout: em produção o arquivo vem do wheel, onde `artifacts` o inclui.
+_TEMPLATE_SIMULADOR = (
+    Path(__file__).resolve().parent.parent / "templates" / "whatsapp_simulator.html"
+)
 
 
 def _correlation_id(request: Request) -> str:
@@ -37,6 +44,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # sem o override, as rotas leriam o cache global do ambiente.
     app.dependency_overrides[obter_settings] = lambda: settings
     app.include_router(router)
+
+    @app.get("/", include_in_schema=False)
+    def _raiz() -> RedirectResponse:
+        """A raiz é a porta de entrada: leva ao simulador (design D4)."""
+        return RedirectResponse(url="/simulador", status_code=307)
+
+    @app.get("/simulador", response_class=HTMLResponse, include_in_schema=False)
+    def _simulador() -> HTMLResponse:
+        """Serve a página de demonstração autocontida (design D1)."""
+        # Lido a cada requisição: um template ausente no pacote falha de forma
+        # visível no 500, em vez de servir uma página vazia em cache.
+        return HTMLResponse(_TEMPLATE_SIMULADOR.read_text(encoding="utf-8"))
 
     @app.exception_handler(DomainError)
     async def _erro_dominio(request: Request, exc: DomainError) -> JSONResponse:
