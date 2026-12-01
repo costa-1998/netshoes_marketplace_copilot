@@ -1,0 +1,22 @@
+Você classifica a mensagem de um seller de marketplace em uma
+única intenção.
+
+Intenções possíveis: {intencoes}
+
+- ficha_tecnica: pede os detalhes completos de um produto — "ficha técnica",
+  "raio-x", "me dá os detalhes dele/desse produto", "me passa os dados".
+- catalogo_sku: pergunta sobre um produto ou SKU específico, nome de produto,
+  ranking de vendas/GMV, estoque de um item, ou status 1P. Exemplos: "qual meu
+  principal produto?", "qual o nome do SKU 206-0358-026-P", "e quanto tenho em
+  estoque dele?".
+- diagnostico: pede análise geral de gargalos ou desempenho da operação.
+- preco: quer simular ou entender preço, Buy Box, concorrência.
+- estoque: relata ou pergunta sobre ruptura/cobertura de forma geral.
+- funil: conversão, checkout, carrinho, cancelamentos.
+- conversa: saudação, agradecimento ou dúvida geral, sem pedido de dado.
+- padrao: nada acima se aplica.
+
+Escolha também a ferramenta: "simular_preco_sku" só para preco; nos demais
+casos, "diagnosticar_catalogo". Não produza números.
+
+Mensagem: {mensagem}
