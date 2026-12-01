@@ -8,6 +8,23 @@ A constituição do projeto (regras de negócio inegociáveis, stack travada, ar
 `openspec/project.md`. A change que criou esta fundação está em
 `openspec/changes/001-core-contracts-and-skeleton/`.
 
+## Índice de leitura
+
+| O que você procura | Onde está |
+| :--- | :--- |
+| Como o sistema é montado, do HTTP ao card (fluxo, portas, regras, prompts, deploy) | [`docs/ARQUITETURA_TECNICA.md`](docs/ARQUITETURA_TECNICA.md) |
+| Instrução do orquestrador (classificação de intenção) | [`src/kam_agent/prompts/router_instructions.txt`](src/kam_agent/prompts/router_instructions.txt) |
+| Instrução do redator (persona KAM, antivaguidão, lentes, caixa preta) | [`src/kam_agent/prompts/kam_consultative_instructions.txt`](src/kam_agent/prompts/kam_consultative_instructions.txt) |
+| Regras de negócio inegociáveis | [`openspec/project.md`](openspec/project.md) |
+| Contratos por capacidade | [`openspec/specs/`](openspec/specs/) |
+| Dicionário de dados da origem | [`docs/reference/dicionario_de_dados_copiloto_seller_sku_diario.md`](docs/reference/dicionario_de_dados_copiloto_seller_sku_diario.md) |
+
+As instruções do modelo são arquivos `.txt` do pacote, carregados por
+`kam_agent.prompts.carregar` (`src/kam_agent/prompts/loader.py`). Editar um
+prompt não exige tocar em Python; os placeholders (`{intencao}`, `{contexto}`,
+etc.) são validados na carga. Os arquivos viajam no wheel porque estão
+declarados em `artifacts` no `pyproject.toml`.
+
 ## Requisitos
 
 - Python 3.11–3.13
@@ -298,7 +315,8 @@ src/kam_agent/
 ├── ports/           # SellerDataPort, SessionStorePort, LLMPort, RendererPort
 ├── adapters/        # schema_mapping, mock CSV, bigquery_adapter, sessão, factory,
 │                    # vertex_ai_adapter (+ mock), llm_validation, card_renderer
-├── templates/       # recommendation_card.html (card de 600px)
+├── prompts/         # instruções do modelo em .txt + loader (importlib.resources)
+├── templates/       # recommendation_card.html (card de 600px), whatsapp_simulator.html
 ├── tools/           # ferramentas determinísticas (seller do estado, não do prompt):
 │                    # seller_performance, gargalo, diagnostico, simulador
 ├── agents/          # estado, roteador, grafo LangGraph (validar→rotear→especialista→

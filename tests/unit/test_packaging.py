@@ -23,6 +23,13 @@ TEMPLATE = "kam_agent/templates/recommendation_card.html"
 #: Página do simulador (change 008). Entra no wheel pela mesma declaração
 #: `artifacts`, e o caso abaixo garante que não ficou de fora.
 TEMPLATE_SIMULADOR = "kam_agent/templates/whatsapp_simulator.html"
+#: Instruções do modelo (change 011). Mesmo risco, mesmo mecanismo: sem a
+#: declaração, um `.gitignore` com `*.txt` as tira do wheel e o adapter falha
+#: só na imagem publicada.
+PROMPTS = (
+    "kam_agent/prompts/router_instructions.txt",
+    "kam_agent/prompts/kam_consultative_instructions.txt",
+)
 
 
 def _construir_wheel(origem: Path, destino: Path) -> Path:
@@ -59,13 +66,18 @@ def _projeto_com_exclusao_de_html(destino: Path) -> Path:
     Reproduz o cenário em que a inclusão depende da declaração: sem ela, o
     hatchling respeita a exclusão e o template fica fora do wheel.
     """
+    return _projeto_com_exclusao(destino, "*.html\n")
+
+
+def _projeto_com_exclusao(destino: Path, regra: str) -> Path:
+    """Cópia mínima do projeto cujo VCS ignora ``regra``."""
     copia = destino / "projeto"
     copia.mkdir()
     for nome in ("pyproject.toml", "README.md"):
         shutil.copy(RAIZ / nome, copia / nome)
     shutil.copytree(RAIZ / "src", copia / "src")
     subprocess.run(["git", "init", "-q"], cwd=copia, check=True)
-    (copia / ".gitignore").write_text("*.html\n", encoding="utf-8")
+    (copia / ".gitignore").write_text(regra, encoding="utf-8")
     return copia
 
 
@@ -123,3 +135,41 @@ def test_wheel_inclui_template_do_simulador(tmp_path: Path) -> None:
 
 def test_template_do_simulador_existe_no_repositorio() -> None:
     assert (RAIZ / "src" / "kam_agent" / "templates" / "whatsapp_simulator.html").is_file()
+
+
+def test_wheel_inclui_prompts(tmp_path: Path) -> None:
+    """As instruções viajam no wheel: é de lá que o adapter as lê."""
+    wheel = _construir_wheel(RAIZ, tmp_path)
+    nomes = zipfile.ZipFile(wheel).namelist()
+    for prompt in PROMPTS:
+        assert prompt in nomes, (
+            f"{prompt} não está no wheel. Verifique `artifacts` em "
+            "[tool.hatch.build.targets.wheel] do pyproject.toml."
+        )
+
+
+def test_prompts_vencem_exclusao_de_txt_por_vcs(tmp_path: Path) -> None:
+    """Com ``*.txt`` ignorado, só a declaração mantém os prompts no pacote."""
+    if shutil.which("git") is None:  # pragma: no cover - depende do ambiente
+        import pytest
+
+        pytest.skip("git ausente; o cenário depende de regra de VCS")
+
+    copia = _projeto_com_exclusao(tmp_path, "*.txt\n")
+    wheel = _construir_wheel(copia, tmp_path / "saida")
+    nomes = zipfile.ZipFile(wheel).namelist()
+    for prompt in PROMPTS:
+        assert prompt in nomes, (
+            f"{prompt} sumiu do wheel quando o VCS ignora `*.txt`: a declaração "
+            "`artifacts` em [tool.hatch.build.targets.wheel] não está valendo"
+        )
+
+
+def test_declaracao_de_prompts_esta_no_pyproject() -> None:
+    pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
+    assert "src/kam_agent/prompts/*.txt" in pyproject
+
+
+def test_prompts_existem_no_repositorio() -> None:
+    for prompt in PROMPTS:
+        assert (RAIZ / "src" / prompt).is_file()

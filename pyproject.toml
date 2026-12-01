@@ -37,7 +37,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/kam_agent"]
-# Declaração explícita dos templates do card (change 007, design D4).
+# Declaração explícita dos templates do card (change 007, design D4) e dos
+# prompts de instrução (change 011, design D4).
 #
 # `artifacts`, não `force-include`: o pacote já é varrido por inteiro, então
 # `force-include` adicionaria o mesmo arquivo duas vezes no wheel (erro
@@ -45,7 +46,7 @@ packages = ["src/kam_agent"]
 # `artifacts` marca os arquivos como parte do pacote e ainda os exclui do
 # filtro de VCS — que é o que garante a inclusão quando o build não roda sobre
 # um checkout git.
-artifacts = ["src/kam_agent/templates/*.html"]
+artifacts = ["src/kam_agent/templates/*.html", "src/kam_agent/prompts/*.txt"]
 
 [tool.ruff]
 line-length = 100
