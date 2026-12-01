@@ -46,6 +46,36 @@ class RespostaChat(BaseModel):
     card_png_base64: str | None = None
 
 
+class GargaloResumo(BaseModel):
+    """Um gargalo apresentado na abertura proativa (change 013).
+
+    O simulador não precisa dele para nada — é o cliente tipado que o usa para
+    telemetria e para montar a escolha do seller.
+    """
+
+    ordem: int
+    gargalo: str
+    sku: str | None = None
+    nome_produto: str | None = None
+    impacto_formatado: str | None = None
+
+
+class RespostaOutreach(BaseModel):
+    """Resposta do contato proativo.
+
+    ``card_png_base64`` é opcional: ausência de card é ``None``, não erro. A
+    sessão vai no corpo e no header ``X-Sessao``, como no chat — é o que faz o
+    turno seguinte encontrar o plano gravado.
+    """
+
+    resposta: str
+    correlation_id: str
+    id_seller: str
+    sessao_id: str = ""
+    gargalos_resumo: list[GargaloResumo] = Field(default_factory=list)
+    card_png_base64: str | None = None
+
+
 class RespostaHealth(BaseModel):
     """Estado do serviço e das dependências em uso."""
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from kam_agent.adapters.card_renderer import montar_view_model, renderizar_html
+from kam_agent.apresentacao import NOME_NEUTRO
 from kam_agent.domain.diagnostic_engine import DiagnosticoSKU
 from kam_agent.domain.enums import Severidade, TipoGargalo, TipoRecomendacao
 from kam_agent.domain.models import Recomendacao, SellerMaster
@@ -86,7 +87,9 @@ def test_valores_do_view_model_sao_os_auditados() -> None:
 
 
 def test_seller_ausente_nao_inventa_dado() -> None:
+    """Sem cadastro, o card usa o nome neutro — nunca o id do seller (013)."""
     vm = montar_view_model(_estado(seller=None))
     assert vm is not None
-    assert vm.nome_seller == "10024"
+    assert vm.nome_seller == NOME_NEUTRO
+    assert "10024" not in vm.nome_seller
     assert vm.reputacao is None

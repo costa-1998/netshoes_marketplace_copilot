@@ -27,6 +27,10 @@ class SellerMaster(_ModeloBase):
 
     id_seller: str
     nome_seller: str
+    #: Nome comercial da loja, quando a origem o fornece (change 013). É
+    #: opcional porque a tabela ``seller_master`` real não tem a coluna: sem o
+    #: campo a exibição recai em ``nome_seller``, e a leitura não falha.
+    nome_fantasia: str | None = None
     nota_reputacao: float | None = None
     contato_nome: str | None = None
     contato_telefone: str | None = None

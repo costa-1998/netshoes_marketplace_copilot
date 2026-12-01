@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from kam_agent.agents.adk_outreach import NOME_PROMPT_OUTREACH
 from kam_agent.agents.adk_pipeline import (
     NOME_PROMPT_CONSULTIVO,
     NOME_PROMPT_ROTEADOR,
@@ -21,6 +22,7 @@ from kam_agent.prompts import PLACEHOLDERS_ESPERADOS, PromptIndisponivel, carreg
 
 PROMPT_ROTEADOR = NOME_PROMPT_ROTEADOR
 PROMPT_CONSULTIVO = NOME_PROMPT_CONSULTIVO
+PROMPT_OUTREACH = NOME_PROMPT_OUTREACH
 
 
 # --- Carga -----------------------------------------------------------------
@@ -48,11 +50,23 @@ def test_roteador_lista_as_intencoes_do_contrato() -> None:
 
 
 def test_consultivo_mantem_persona_e_guardrails() -> None:
+    """Persona da Nath (change 013) sem afrouxar nenhuma regra inegociável."""
     texto = carregar(PROMPT_CONSULTIVO)
-    assert "KAM Sênior" in texto
+    assert "Nath" in texto
+    assert "nome fantasia" in texto.lower()
     assert "ANTIVAGUIDÃO" in texto
     assert "CAIXA PRETA" in texto
     assert "tem_1p" in texto
+    assert "plano_gargalo" in texto, "aprofundamento precisa estar instruído"
+
+
+def test_outreach_carrega_e_exige_gancho_e_brevidade() -> None:
+    texto = carregar(NOME_PROMPT_OUTREACH)
+    assert "{nome_fantasia}" in texto
+    assert "{gargalos}" in texto
+    assert "{contexto}" in texto
+    assert "gancho" in texto.lower()
+    assert "plano detalhado" in texto.lower()
 
 
 def test_consultivo_organizado_em_secoes() -> None:

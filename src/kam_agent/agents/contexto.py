@@ -71,6 +71,26 @@ class SkuNoContexto(BaseModel):
     impacto_formatado: str | None = None
 
 
+class GargaloNoContexto(BaseModel):
+    """Um gargalo do plano proativo, achatado para a redação (change 013).
+
+    Carrega o produto, o impacto e a estratégia pré-computada: é o que a
+    mensagem proativa resume e o que o aprofundamento entrega por inteiro.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ordem: int
+    gargalo: str
+    produto: str | None = None
+    sku: str | None = None
+    severidade: str | None = None
+    acao: str | None = None
+    impacto_estimado: float | None = None
+    impacto_formatado: str | None = None
+    estrategia: tuple[str, ...] = ()
+
+
 class ContextoRedacao(BaseModel):
     """Contexto auditado entregue ao modelo para redigir.
 
@@ -83,6 +103,9 @@ class ContextoRedacao(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     nome_seller: str | None = None
+    #: Nome comercial da loja (change 013). Vazio quando a origem não o traz;
+    #: o prompt recai em ``nome_seller``.
+    nome_fantasia: str | None = None
     kpis: dict[str, float] = Field(default_factory=dict)
     recomendacoes: tuple[str, ...] = ()
     detalhe_preco: str | None = None
@@ -95,10 +118,20 @@ class ContextoRedacao(BaseModel):
     #: Explícito para não depender da ordem da lista, que é por GMV.
     sku_foco: SkuNoContexto | None = None
     turnos: tuple[TurnoConversa, ...] = ()
+    #: Modo da redação (change 013): ``consultivo`` no turno reativo,
+    #: ``proativo`` no contato que abre a conversa. O modelo local usa o modo
+    #: para escolher o template, e o mesmo ``Workflow`` serve aos dois.
+    modo: str = "consultivo"
+    #: Gargalos do plano proativo, resumidos para a abertura.
+    gargalos_proativos: tuple[GargaloNoContexto, ...] = ()
+    #: O gargalo escolhido pelo seller, com a estratégia completa. Preenchido
+    #: só no turno de aprofundamento.
+    plano_gargalo: GargaloNoContexto | None = None
 
 
 __all__ = [
     "ContextoRedacao",
+    "GargaloNoContexto",
     "InterpretacaoMensagem",
     "RedacaoResposta",
     "SkuNoContexto",

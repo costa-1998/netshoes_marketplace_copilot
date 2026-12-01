@@ -40,6 +40,7 @@ from kam_agent.apresentacao import (
     formatar_moeda,
     formatar_percentual,
     gmv_agregado,
+    nome_exibicao,
     rentabilidade_agregada,
 )
 from kam_agent.domain.aggregation import JANELA_PADRAO_DIAS, consolidar_janela
@@ -174,6 +175,13 @@ def _sku_de_maior_impacto_de_preco(diagnosticos: Iterable[DiagnosticoSKU]) -> st
     return melhor.sku_filho or melhor.sku_pai
 
 
+def _reconstruir_do_plano(estado: EstadoAgente) -> dict[str, Any]:
+    """Diagnóstico do gargalo escolhido, lido do plano proativo da sessão."""
+    from kam_agent.agents.proativo import reconstruir_do_plano
+
+    return reconstruir_do_plano(estado)
+
+
 def no_especialista(
     estado: EstadoAgente, porta: SellerDataPort, data_referencia: date
 ) -> dict[str, Any]:
@@ -182,6 +190,15 @@ def no_especialista(
         return {}
 
     especialista = estado.get("especialista") or ESPECIALISTA_PADRAO
+
+    # Aprofundamento do contato proativo (change 013): o plano já carrega o
+    # diagnóstico daquele gargalo. Reler a origem poderia trazer números
+    # diferentes dos que a mensagem proativa citou, e a conversa contradiria a
+    # si mesma — a sessão é a fonte de verdade do plano até o próximo contato.
+    if estado.get("gargalo_foco") is not None:
+        do_plano = _reconstruir_do_plano(estado)
+        if do_plano:
+            return do_plano
 
     # O seller vem do estado da execução (a ferramenta não aceita id_seller).
     # A leitura usa a mesma janela da consolidação (design D9).
@@ -299,13 +316,22 @@ def _detalhe_preco(simulacao) -> str | None:
 PRECISAO_KPI = 4
 
 
-def _agregados(consolidados: Iterable) -> dict[str, float]:
+def _agregados(
+    consolidados: Iterable, precomputados: dict[str, float] | None = None
+) -> dict[str, float]:
     """Os três KPIs agregados da janela, omitindo os ausentes.
 
     Fonte única para o contexto do LLM e para o conjunto auditado: se cada um
     calculasse por conta própria, voltariam a divergir — que é justamente o
     defeito que a change 005 corrige.
+
+    ``precomputados`` vale no turno de aprofundamento: a janela inteira não foi
+    relida, e o KPI tem de ser o que o plano já auditou — calcular sobre a
+    amostra parcial do gargalo daria um agregado que o seller nunca viu.
     """
+    if precomputados:
+        return dict(precomputados)
+
     agregados: dict[str, float] = {}
     for nome, valor in (
         ("gmv", gmv_agregado(consolidados)),
@@ -325,8 +351,11 @@ def _valores_auditados(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> 
     recomputar a partir dos mesmos dados.
     """
     valores: list[float] = [r.impacto_financeiro_estimado for r in top3]
+    valores.extend(estado.get("valores_plano") or ())
 
-    for agregado in _agregados(estado.get("consolidados") or ()).values():
+    for agregado in _agregados(
+        estado.get("consolidados") or (), estado.get("kpis_auditados")
+    ).values():
         valores.append(agregado)
         arredondado = round(agregado, PRECISAO_KPI)
         if arredondado != agregado:
@@ -481,11 +510,16 @@ def _contexto_redacao(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> C
     seller = estado.get("seller")
     kpis = {
         nome: round(valor, PRECISAO_KPI)
-        for nome, valor in _agregados(estado.get("consolidados") or ()).items()
+        for nome, valor in _agregados(
+            estado.get("consolidados") or (), estado.get("kpis_auditados")
+        ).items()
     }
+
+    ordem_foco = estado.get("gargalo_foco")
 
     return ContextoRedacao(
         nome_seller=getattr(seller, "nome_seller", None),
+        nome_fantasia=getattr(seller, "nome_fantasia", None),
         kpis=kpis,
         recomendacoes=tuple(_descrever_recomendacao(r) for r in top3),
         detalhe_preco=_detalhe_preco(estado.get("simulacao_preco")),
@@ -494,7 +528,28 @@ def _contexto_redacao(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> C
         skus=_skus_relevantes(estado),
         sku_foco=_sku_da_ficha(estado, _skus_relevantes(estado)),
         turnos=tuple(estado.get("turnos") or ()),
+        modo="proativo" if estado.get("modo") == "proativo" else "consultivo",
+        gargalos_proativos=_gargalos_proativos(estado),
+        plano_gargalo=_gargalo_do_plano(estado, ordem_foco),
     )
+
+
+def _gargalos_proativos(estado: EstadoAgente):
+    """Gargalos do plano proativo no DTO da redação (vazio no turno reativo)."""
+    if not estado.get("proativo"):
+        return ()
+    from kam_agent.agents.proativo import gargalos_do_plano
+
+    return gargalos_do_plano(estado.get("proativo"))
+
+
+def _gargalo_do_plano(estado: EstadoAgente, ordem):
+    """O gargalo escolhido, com a estratégia completa."""
+    if not estado.get("proativo") or ordem is None:
+        return None
+    from kam_agent.agents.proativo import gargalo_do_plano
+
+    return gargalo_do_plano(estado.get("proativo"), ordem)
 
 
 def _texto_deterministico(
@@ -508,6 +563,16 @@ def _texto_deterministico(
     simulação caem no template de Top recomendações.
     """
     intencao = estado.get("especialista")
+
+    # Aprofundamento do plano proativo (013): o fallback é o plano daquele
+    # gargalo, não o Top 3 genérico — que é o que o seller acabou de escolher.
+    plano_gargalo = _gargalo_do_plano(estado, estado.get("gargalo_foco"))
+    if plano_gargalo is not None:
+        produto = plano_gargalo.produto or plano_gargalo.sku or "seu produto"
+        linhas = [f"Fechado! Vamos no gargalo de {produto}."]
+        linhas.extend(plano_gargalo.estrategia)
+        return "\n".join(linhas)
+
     if intencao == INTENCAO_FICHA:
         return _texto_ficha(estado)
     if intencao == INTENCAO_CATALOGO:
@@ -582,14 +647,12 @@ def _texto_ficha(estado: EstadoAgente) -> str:
 
 
 def _texto_conversa(estado: EstadoAgente) -> str:
-    """Fallback de saudação/dúvida geral (D7 da 009)."""
-    seller = estado.get("seller")
-    nome = getattr(seller, "nome_seller", None)
-    saudacao = f"Olá, {nome}!" if nome else "Olá!"
+    """Fallback de saudação/dúvida geral (D7 da 009), no tom da Nath (013)."""
+    nome = nome_exibicao(estado.get("seller"))
     return (
-        f"{saudacao} Sou o KAM Virtual da Netshoes. Posso falar sobre os gargalos "
-        "da sua operação, o desempenho dos seus produtos, estoque, preço e "
-        "Buy Box. O que você quer analisar?"
+        f"Oi, {nome}! Aqui é a Nath, da Netshoes. Posso te ajudar com os gargalos "
+        "da sua loja, o desempenho dos seus produtos, estoque, preço e Buy Box. "
+        "Por onde você quer começar?"
     )
 
 
@@ -658,6 +721,7 @@ def executar(
     llm=None,
     renderer=None,
     turnos: tuple[TurnoConversa, ...] = (),
+    proativo: dict[str, Any] | None = None,
 ) -> EstadoAgente:
     """Executa o pipeline ADK com o estado inicial e devolve o estado final.
 
@@ -679,6 +743,11 @@ def executar(
         "llm": llm,
         "renderer": renderer,
         "turnos": turnos,
+        "proativo": proativo,
+        # A escolha do gargalo é resolvida aqui, não pelo modelo (design D5 da
+        # 013): a rota só passa o plano, e quem decide qual plano aplicar é a
+        # regra determinística.
+        "gargalo_foco": _gargalo_foco(mensagem, proativo),
     }
     settings = Settings()
     modelo = _modelo_do_parametro(llm)
@@ -711,6 +780,15 @@ def _estado_final(bruto: Any) -> EstadoAgente:
     if isinstance(turnos, list):
         estado["turnos"] = tuple(TurnoConversa(**t) if isinstance(t, dict) else t for t in turnos)
     return estado  # type: ignore[return-value]
+
+
+def _gargalo_foco(mensagem: str, proativo: dict[str, Any] | None) -> int | None:
+    """Posição do gargalo escolhido pelo seller, se houver plano (D5 da 013)."""
+    if not proativo:
+        return None
+    from kam_agent.agents.proativo import resolver_gargalo_proativo
+
+    return resolver_gargalo_proativo(mensagem, proativo)
 
 
 def _modelo_do_parametro(llm: Any) -> Any:

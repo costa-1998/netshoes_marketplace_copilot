@@ -48,6 +48,13 @@ class EstadoAgente(TypedDict):
     erro: NotRequired[str | None]
     #: Turnos anteriores da mesma sessão, como referência de assunto (D5 da 009).
     turnos: NotRequired[tuple[TurnoConversa, ...]]
+    #: Plano do contato proativo gravado na sessão (change 013). Presente nos
+    #: turnos seguintes ao disparo; ausente no fluxo puramente reativo.
+    proativo: NotRequired[dict[str, Any] | None]
+    #: Posição do gargalo escolhido pelo seller no plano proativo (change 013).
+    gargalo_foco: NotRequired[int | None]
+    #: Modo da redação: ``consultivo`` (padrão) ou ``proativo``.
+    modo: NotRequired[str | None]
 
 
 CAMPOS_OBRIGATORIOS: tuple[str, ...] = ("id_seller", "mensagem", "correlation_id")

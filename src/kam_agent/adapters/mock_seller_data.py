@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 _CAMPOS_MASTER = (
     "id_seller",
     "nome_seller",
+    "nome_fantasia",
     "nota_reputacao",
     "contato_nome",
     "contato_telefone",

@@ -12,6 +12,7 @@ SELLERS = [
     {
         "id_seller": "10024",
         "nome_seller": "Mary Jane Calçados",
+        "nome_fantasia": "Mary Jane Calçados",
         "nota_reputacao": 4.8,
         "contato_nome": "Mariana Silva",
         "contato_telefone": "5511998877665",
@@ -21,6 +22,7 @@ SELLERS = [
     {
         "id_seller": "10026",
         "nome_seller": "Futebol Shop Oficial",
+        "nome_fantasia": "Futebol Shop Oficial",
         "nota_reputacao": 4.2,
         "contato_nome": "Carlos Mendes",
         "contato_telefone": "5511987654321",
@@ -30,6 +32,7 @@ SELLERS = [
     {
         "id_seller": "14861",
         "nome_seller": "Shihan Artigos Esportivos",
+        "nome_fantasia": "Shihan Sports",
         "nota_reputacao": 4.6,
         "contato_nome": "Antonio Toledo",
         "contato_telefone": "5511982215658",
@@ -39,6 +42,7 @@ SELLERS = [
     {
         "id_seller": "30844",
         "nome_seller": "Use Best Fit",
+        "nome_fantasia": "Use Best Fit",
         "nota_reputacao": 4.9,
         "contato_nome": "Gisele Correia",
         "contato_telefone": "5511996015340",
@@ -48,6 +52,7 @@ SELLERS = [
     {
         "id_seller": "11562",
         "nome_seller": "Canguri Bikes",
+        "nome_fantasia": "Canguri Bikes",
         "nota_reputacao": 3.9,
         "contato_nome": "David Rocha",
         "contato_telefone": "5511984952664",
@@ -809,6 +814,7 @@ def generate() -> None:
     master_cols = [
         "id_seller",
         "nome_seller",
+        "nome_fantasia",
         "nota_reputacao",
         "contato_nome",
         "contato_telefone",

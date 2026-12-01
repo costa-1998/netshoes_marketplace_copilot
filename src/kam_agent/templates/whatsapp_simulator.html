@@ -103,6 +103,17 @@
     color: #fff;
   }
   #nova-conversa:hover { background: var(--verde-claro); }
+  #contato-proativo {
+    font: inherit;
+    cursor: pointer;
+    border: 1px solid var(--verde);
+    border-radius: 6px;
+    padding: 4px 10px;
+    background: transparent;
+    color: var(--verde);
+  }
+  #contato-proativo:hover { background: #e7f3f1; }
+  #contato-proativo:disabled { opacity: .5; cursor: default; }
 
   /* ---- cabeçalho do chat ---- */
   .topo {
@@ -305,6 +316,9 @@
     <div class="sessao">
       <span>sessão</span>
       <span id="sessao-id" title="identificador da sessão atual">—</span>
+      <button type="button" id="contato-proativo" title="A Nath inicia a conversa">
+        Contato proativo
+      </button>
       <button type="button" id="nova-conversa">Nova conversa</button>
     </div>
   </section>
@@ -362,6 +376,7 @@
   // A sessão vive só na memória da página: recarregar começa conversa nova,
   // em vez de exibir uma tela vazia que continua um histórico invisível.
   var estado = { seller: null, sessao: null, ocupado: false };
+  var botaoProativo = document.getElementById("contato-proativo");
 
   // ---- texto não confiável: escapa tudo, depois aplica só ênfase e quebras ----
   function escapar(texto) {
@@ -570,7 +585,51 @@
     if (valor) { definirSeller(valor); }
   });
 
+  async function dispararContatoProativo() {
+    if (estado.ocupado) { return; }
+    if (!estado.seller) {
+      mostrarErro("Escolha um seller antes de disparar o contato proativo.");
+      return;
+    }
+
+    // Contato proativo começa uma conversa nova: herdar a sessão anterior
+    // faria o plano antigo ser sobrescrito (ou o turno anterior ser lido).
+    reiniciarConversa();
+    esconderVazio();
+
+    estado.ocupado = true;
+    botaoEnviar.disabled = true;
+    botaoProativo.disabled = true;
+    mostrarDigitando();
+
+    try {
+      var resposta = await fetch("/outreach", {
+        method: "POST",
+        headers: { "X-Seller-Id": estado.seller }
+      });
+      var corpo = await resposta.json().catch(function () { return {}; });
+      if (!resposta.ok) {
+        var detalhe = corpo && corpo.erro ? corpo.erro : ("HTTP " + resposta.status);
+        throw new Error(detalhe);
+      }
+      if (corpo.sessao_id) {
+        estado.sessao = corpo.sessao_id;
+        atualizarSessao();
+      }
+      adicionarRespostaAgente(corpo);
+    } catch (erro) {
+      mostrarErro("Não foi possível iniciar o contato proativo: " + erro.message);
+    } finally {
+      removerDigitando();
+      estado.ocupado = false;
+      botaoEnviar.disabled = false;
+      botaoProativo.disabled = false;
+      campo.focus();
+    }
+  }
+
   document.getElementById("nova-conversa").addEventListener("click", reiniciarConversa);
+  document.getElementById("contato-proativo").addEventListener("click", dispararContatoProativo);
 
   document.getElementById("sugestoes").addEventListener("click", function (ev) {
     var alvo = ev.target.closest("button[data-sugestao]");

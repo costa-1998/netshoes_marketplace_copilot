@@ -14,7 +14,8 @@ A constituição do projeto (regras de negócio inegociáveis, stack travada, ar
 | :--- | :--- |
 | Como o sistema é montado, do HTTP ao card (fluxo, portas, regras, prompts, deploy) | [`docs/ARQUITETURA_TECNICA.md`](docs/ARQUITETURA_TECNICA.md) |
 | Instrução do orquestrador (classificação de intenção) | [`src/kam_agent/prompts/router_instructions.txt`](src/kam_agent/prompts/router_instructions.txt) |
-| Instrução do redator (persona KAM, antivaguidão, lentes, caixa preta) | [`src/kam_agent/prompts/kam_consultative_instructions.txt`](src/kam_agent/prompts/kam_consultative_instructions.txt) |
+| Instrução do redator (persona Nath, antivaguidão, lentes, caixa preta) | [`src/kam_agent/prompts/kam_consultative_instructions.txt`](src/kam_agent/prompts/kam_consultative_instructions.txt) |
+| Instrução do contato proativo (abertura curta com gancho) | [`src/kam_agent/prompts/outreach_instructions.txt`](src/kam_agent/prompts/outreach_instructions.txt) |
 | Regras de negócio inegociáveis | [`openspec/project.md`](openspec/project.md) |
 | Contratos por capacidade | [`openspec/specs/`](openspec/specs/) |
 | Dicionário de dados da origem | [`docs/reference/dicionario_de_dados_copiloto_seller_sku_diario.md`](docs/reference/dicionario_de_dados_copiloto_seller_sku_diario.md) |
@@ -65,6 +66,8 @@ Endpoints:
 | :--- | :--- | :--- |
 | `GET` | `/health` | Backends em uso e dependências indisponíveis |
 | `POST` | `/chat` | Conversa com o copiloto |
+| `POST` | `/outreach` | Contato proativo: a Nath abre a conversa |
+| `GET` | `/simulador` | Página de demonstração (com o botão "Contato proativo") |
 
 O `POST /chat` recebe `{"mensagem": "..."}`. O seller **nunca** vem do corpo: use o header
 `X-Seller-Id` (ou `X-Sessao` para reaproveitar uma sessão).
@@ -75,6 +78,16 @@ mandando só esse valor — sem reenviar `X-Seller-Id`:
 
 ```bash
 curl -s http://127.0.0.1:8000/health
+
+# Contato proativo: diagnóstico, plano na sessão e mensagem de abertura.
+SESSAO=$(curl -s -X POST http://127.0.0.1:8000/outreach \
+  -H 'X-Seller-Id: 10026' \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["sessao_id"])')
+
+# O turno seguinte aprofunda o gargalo escolhido, sem reler a origem.
+curl -s -X POST http://127.0.0.1:8000/chat \
+  -H 'Content-Type: application/json' -H "X-Sessao: $SESSAO" \
+  -d '{"mensagem":"vamos focar no primeiro"}'
 
 curl -s -X POST http://127.0.0.1:8000/chat \
   -H 'Content-Type: application/json' \

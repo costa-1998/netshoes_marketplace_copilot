@@ -163,7 +163,57 @@ A fachada `executar(...)` em `agents/graph.py` mantém a assinatura e o
 dicionário de retorno da versão anterior: monta a sessão efêmera, roda o
 `Runner` e devolve o estado final.
 
-### 2.3 Janela temporal
+### 2.3 Contato proativo e aprofundamento (change 013)
+
+O fluxo reativo acima só existe quando o seller fala primeiro. O contato
+proativo inverte a ordem: o copiloto abre a conversa.
+
+```
+POST /outreach   X-Seller-Id / X-Sessao
+      │
+      ▼
+api/routes.outreach ─► _resolver_sessao (as mesmas 4 regras do /chat)
+      │
+      ▼
+agents/outreach.iniciar_contato_proativo
+      │
+      ├─1─ resumir_performance → consolidar_janela → diagnosticar_catalogo
+      │      → consolidar_top3                       (mesmas etapas do reativo)
+      ├─2─ agents/proativo.montar_plano              (gargalos + estratégia)
+      ├─3─ agents/adk_outreach: Workflow START → [redigir_proativo]
+      │      LlmAgent + outreach_instructions.txt
+      │      after_model_callback: comprimento, gancho, caixa preta, números
+      ├─4─ no_renderizar                             (card PNG, opcional)
+      └─5─ sessao.gravar: plano + turno inicial
+      │
+      ▼
+RespostaOutreach: id_sessao, resposta, gargalos_resumo, card_png_base64
+```
+
+O plano gravado em `estado["proativo"]` é um dicionário serializável (Firestore
+compatível): por gargalo, o diagnóstico, a recomendação, o consolidado de
+origem, a simulação de preço e a **estratégia pré-computada**; mais os KPIs da
+janela e os valores auditados. É o que dispensa reler o BigQuery no turno
+seguinte.
+
+No `POST /chat` seguinte, `_resolver_sessao` acha a mesma sessão, a rota lê o
+plano (`ler_plano_da_sessao`) e a fachada `executar(...)` resolve a escolha do
+seller de forma determinística (`resolver_gargalo_proativo`): posição
+("o primeiro"), tipo de gargalo ("o de estoque") ou produto ("a caneca"). Com
+gargalo escolhido, `no_mapear` roteia para o especialista daquele tipo e
+`no_especialista` **reconstrói** o diagnóstico do plano — sem tocar a porta de
+dados. A redação passa pelo mesmo `after_model_callback` do turno reativo.
+
+**Por que não reler a origem.** O seller escolheu um gargalo de um diagnóstico
+que já foi feito. Reler poderia trazer números diferentes dos que a mensagem
+proativa citou, e a conversa contradiria a si mesma.
+
+**`nome_fantasia`.** `SellerMaster` passou a expor o campo como opcional: a
+tabela `seller_master` real tem 9 colunas e não inclui `nome_fantasia`. A
+exibição usa `nome_exibicao()` (`apresentacao.py`): fantasia → nome do seller →
+"sua loja"; nunca o `id_seller`.
+
+### 2.4 Janela temporal
 
 A leitura usa `JANELA_PADRAO_DIAS = 14` (`domain/aggregation.py`). O fim da
 janela é `date.today()` na rota e `data_referencia` nos testes. As fixtures
@@ -356,8 +406,9 @@ Python:
 
 | Arquivo | Usado por | Placeholders |
 | :--- | :--- | :--- |
-| `src/kam_agent/prompts/router_instructions.txt` | `VertexAIAdapter.interpretar` | `{intencoes}`, `{mensagem}` |
-| `src/kam_agent/prompts/kam_consultative_instructions.txt` | `VertexAIAdapter.redigir` | `{intencao}`, `{pergunta}`, `{contexto}` |
+| `src/kam_agent/prompts/router_instructions.txt` | `LlmAgent` `rotear` | `{intencoes}`, `{mensagem}` |
+| `src/kam_agent/prompts/kam_consultative_instructions.txt` | `LlmAgent` `redigir` | `{intencao}`, `{pergunta}`, `{contexto}` |
+| `src/kam_agent/prompts/outreach_instructions.txt` | `LlmAgent` `redigir_proativo` (change 013) | `{nome_fantasia}`, `{gargalos}`, `{contexto}` |
 
 A carga é feita por `kam_agent.prompts.carregar` (`prompts/loader.py`), que usa
 `importlib.resources.files("kam_agent.prompts")` — funciona igual no checkout,
@@ -374,10 +425,21 @@ regra de VCS, e há teste de wheel provando isso.
 
 ### 5.2 Persona e regra antivaguidão
 
-`kam_consultative_instructions.txt` define o KAM Sênior: gentil, pragmático,
-direto. A **regra antivaguidão** proíbe "poderia analisar", "recomenda-se
-avaliar", "seria interessante", "talvez" etc. e exige comando comercial
-embasado nos números do contexto.
+`kam_consultative_instructions.txt` define a **Nath da Netshoes** (change
+013): próxima, leve, esportiva, natural de WhatsApp, que cumprimenta a loja
+pelo nome fantasia. A **regra antivaguidão** continua inegociável — proíbe
+"poderia analisar", "recomenda-se avaliar", "seria interessante", "talvez" etc.
+e exige comando comercial embasado nos números do contexto. O tom muda; o
+rigor não: as seções de lentes, formatos e regras invioláveis (caixa preta,
+trava 1P) permanecem íntegras.
+
+`outreach_instructions.txt` governa a **abertura proativa**: mensagem curta
+(até 700 caracteres), no máximo três gargalos com produto e impacto resumido,
+sem o plano de ação detalhado, terminando obrigatoriamente no gancho de
+escolha. A auditoria dessa mensagem é própria (`auditar_contato_proativo` em
+`agents/adk_outreach.py`): além de caixa preta e números, ela reprova texto
+longo e texto sem pergunta final, substituindo pelo fallback determinístico do
+plano.
 
 ### 5.3 Lentes comerciais silenciosas
 
@@ -437,6 +499,7 @@ proíbe gerar código, script, comando ou tabela técnica. `validar_sem_vazament
 | :--- | :--- | :--- |
 | `GET` | `/health` | Backends em uso e dependências indisponíveis |
 | `POST` | `/chat` | Executa o pipeline ADK para o seller da sessão |
+| `POST` | `/outreach` | Contato proativo: diagnóstico, plano na sessão e abertura |
 | `GET` | `/` | 307 para `/simulador` |
 | `GET` | `/simulador` | Página HTML do simulador de WhatsApp |
 
@@ -472,6 +535,33 @@ Resposta (`RespostaChat`):
 seguinte mandando só ele (`_resolver_sessao` em `api/routes.py` cobre os quatro
 casos: chave+seller, só chave, só seller, nenhum).
 
+### 6.2.1 `POST /outreach` (change 013)
+
+Headers: os mesmos do `/chat` — `X-Seller-Id` e, opcionalmente, `X-Sessao`. Não
+há corpo. A resolução de sessão é a **mesma** função do chat, então a recusa de
+sessão de outro seller vale igual.
+
+Resposta (`RespostaOutreach`):
+
+```json
+{
+  "resposta": "Oi, Futebol Shop Oficial! … Em qual desses gargalos você quer focar primeiro?",
+  "correlation_id": "…",
+  "id_seller": "10026",
+  "sessao_id": "…",
+  "gargalos_resumo": [
+    {"ordem": 1, "gargalo": "logistica_prazo_frete",
+     "sku": "206-0358-026-P", "nome_produto": "Conjunto Santos Infantil 3 Peças - P",
+     "impacto_formatado": "R$ 6.309,20"}
+  ],
+  "card_png_base64": null
+}
+```
+
+O plano completo (estratégias, guardrails, valores auditados) fica **na
+sessão**, não na resposta: quem continua a conversa pelo `POST /chat` com o
+`sessao_id` recebe o aprofundamento do gargalo escolhido.
+
 ### 6.3 `GET /health`
 
 Resposta (`RespostaHealth`): `status` (`ok` | `degradado`), `dw_backend`,
@@ -497,6 +587,11 @@ resposta 500.
 página autocontida que chama `POST /chat` com `X-Seller-Id` e `X-Sessao`,
 guarda o `sessao_id` e mostra o card quando há `card_png_base64`. Os presets de
 seller na página são `10024`, `10026`, `11562`, `14861` e `30844`.
+
+Desde a change 013 há o botão **"Contato proativo"**, ao lado de "Nova
+conversa": ele limpa a sessão, chama `POST /outreach` com o seller selecionado,
+exibe a mensagem da Nath na conversa e adota o `sessao_id` devolvido — é o que
+faz a resposta seguinte ("vamos focar no primeiro") encontrar o plano gravado.
 
 ---
 
