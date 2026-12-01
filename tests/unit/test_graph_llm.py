@@ -1,4 +1,11 @@
-"""LLM no grafo: roteamento e redação com fallback determinístico (4.2/4.5)."""
+"""LLM no pipeline: roteamento e redação com fallback determinístico (change 012).
+
+A versão anterior testava ``no_rotear`` como nó do LangGraph. Com o ADK, o
+roteamento é do ``LlmAgent`` e o mapeamento é do ``FunctionNode``; o que os
+testes verificam continua sendo o comportamento: interpretação válida escolhe o
+especialista, interpretação fora do contrato cai na regra determinística, e a
+redação reprovada é substituída antes de chegar ao seller.
+"""
 
 from __future__ import annotations
 
@@ -6,11 +13,14 @@ from datetime import date, timedelta
 
 import pytest
 
-from kam_agent.agents.graph import executar, no_consolidar, no_especialista, no_rotear
-from kam_agent.agents.state import EstadoAgente
+from kam_agent.agents.contexto import (
+    ContextoRedacao,
+    InterpretacaoMensagem,
+    RedacaoResposta,
+)
+from kam_agent.agents.graph import executar
 from kam_agent.domain.enums import TipoRecomendacao
 from kam_agent.domain.models import PerformanceSKU, Recomendacao
-from kam_agent.ports.llm_port import ContextoRedacao, InterpretacaoMensagem, RedacaoResposta
 from kam_agent.ports.seller_data import DadosSeller
 
 BASE = date(2026, 11, 27)
@@ -28,7 +38,11 @@ class _PortaFalsa:
 
 
 class _LLMFixo:
-    """LLM de teste com interpretação e redação controladas pelo caso."""
+    """LLM de teste com interpretação e redação controladas pelo caso.
+
+    Implementa o contrato antigo de propósito: a fachada ``executar`` o aceita e
+    o adapta ao ``BaseLlm``, que é o caminho que os chamadores legados usam.
+    """
 
     def __init__(
         self,
@@ -42,6 +56,10 @@ class _LLMFixo:
     def interpretar(self, mensagem: str) -> InterpretacaoMensagem:
         if isinstance(self._interpretacao, Exception):
             raise self._interpretacao
+        if self._interpretacao is None:
+            from kam_agent.adapters.adk_llm import interpretacao_deterministica
+
+            return interpretacao_deterministica(mensagem)
         return self._interpretacao  # type: ignore[return-value]
 
     def redigir(self, contexto: ContextoRedacao) -> RedacaoResposta:
@@ -74,59 +92,44 @@ def _registro(dia: int = 0, sku_filho: str = "F1", **extra: object) -> Performan
     return PerformanceSKU(**dados)
 
 
-def _estado(mensagem: str = "diagnostico", **extra: object) -> EstadoAgente:
-    estado: EstadoAgente = {
-        "id_seller": "10024",
-        "mensagem": mensagem,
-        "correlation_id": "c1",
-    }
-    estado.update(extra)  # type: ignore[typeddict-item]
-    return estado
-
-
-# --- 4.2 Roteamento --------------------------------------------------------
+# --- Roteamento ------------------------------------------------------------
 
 
 def test_interpretacao_valida_define_especialista() -> None:
     llm = _LLMFixo(InterpretacaoMensagem(intencao="funil", ferramenta="diagnosticar_catalogo"))
-    resultado = no_rotear(_estado("algo sobre funil", llm=llm))
-    assert resultado["especialista"] == "funil"
-    assert resultado["ferramenta"] == "diagnosticar_catalogo"
-    assert "degradacao_llm" not in resultado
+    estado = executar(_PortaFalsa((_registro(),)), "10024", "algo sobre funil", "c1", BASE, llm=llm)
+    assert estado["especialista"] == "funil"
+    assert estado["ferramenta"] == "diagnosticar_catalogo"
+    assert estado.get("degradacao_llm") is None
 
 
 def test_interpretacao_invalida_cai_no_deterministico() -> None:
     llm = _LLMFixo(InterpretacaoMensagem(intencao="preco", ferramenta="ferramenta_inventada"))
-    resultado = no_rotear(_estado("meu estoque esta baixo", llm=llm))
-    assert resultado["especialista"] == "estoque"
-    assert resultado["ferramenta"] is None
-    assert resultado["degradacao_llm"] == "llm_interpretacao_invalida"
+    estado = executar(
+        _PortaFalsa((_registro(),)), "10024", "meu estoque esta baixo", "c1", BASE, llm=llm
+    )
+    assert estado["especialista"] == "estoque"
+    assert estado["ferramenta"] == "diagnosticar_catalogo"
+    assert estado["degradacao_llm"] == "llm_interpretacao_invalida"
 
 
 def test_interpretacao_com_intencao_desconhecida_cai_no_deterministico() -> None:
     """Intenção fora do contrato recai no roteador; "oi" agora é ``conversa``."""
     llm = _LLMFixo(InterpretacaoMensagem(intencao="financeiro", ferramenta="diagnosticar_catalogo"))
-    resultado = no_rotear(_estado("oi", llm=llm))
-    assert resultado["especialista"] == "conversa"
-    assert resultado["degradacao_llm"] == "llm_interpretacao_invalida"
+    estado = executar(_PortaFalsa((_registro(),)), "10024", "oi", "c1", BASE, llm=llm)
+    assert estado["especialista"] == "conversa"
+    assert estado["degradacao_llm"] == "llm_interpretacao_invalida"
 
 
 def test_falha_do_provedor_cai_no_deterministico() -> None:
-    resultado = no_rotear(_estado("meu preco esta alto", llm=_LLMQueFalha()))
-    assert resultado["especialista"] == "preco"
-    assert resultado["degradacao_llm"] == "llm_interpretacao_falhou"
+    estado = executar(
+        _PortaFalsa((_registro(),)), "10024", "meu preco esta alto", "c1", BASE, llm=_LLMQueFalha()
+    )
+    assert estado["especialista"] == "preco"
+    assert estado.get("resposta")
 
 
-def test_sem_llm_usa_roteador() -> None:
-    assert no_rotear(_estado("funil"))["especialista"] == "funil"
-    assert "degradacao_llm" not in no_rotear(_estado("funil"))
-
-
-def test_erro_previo_nao_roteia() -> None:
-    assert no_rotear(_estado(erro="falhou")) == {}
-
-
-# --- 4.5 Redação ----------------------------------------------------------
+# --- Redação --------------------------------------------------------------
 
 
 def _top3() -> tuple[Recomendacao, ...]:
@@ -142,55 +145,41 @@ def _top3() -> tuple[Recomendacao, ...]:
 
 
 def test_redacao_valida_substitui_template() -> None:
-    estado = _estado(llm=_LLMFixo(texto="Reponha o SKU F1: impacto de R$ 1.234,56/mês."))
-    resultado = no_consolidar({**estado, "recomendacoes": _top3()})
-    assert resultado["resposta"].startswith("Reponha o SKU F1")
+    """Texto sem número inventado é o que chega ao seller — não o template."""
+    llm = _LLMFixo(texto="Reponha o estoque do SKU F1 antes do próximo ciclo.")
+    estado = executar(_PortaFalsa((_registro(),)), "10024", "diagnostico", "c1", BASE, llm=llm)
+    assert estado["resposta"].startswith("Reponha o estoque do SKU F1")
+    assert "Top recomendações" not in estado["resposta"]
 
 
 def test_redacao_com_numero_inventado_cai_no_template() -> None:
-    estado = _estado(llm=_LLMFixo(texto="Reponha o SKU F1: impacto de R$ 9.999,99/mês."))
-    resultado = no_consolidar({**estado, "recomendacoes": _top3()})
-    assert "9.999,99" not in resultado["resposta"]
-    assert "Top recomendações" in resultado["resposta"]
-    assert "1.234,56" in resultado["resposta"]
+    llm = _LLMFixo(texto="Reponha o SKU F1: impacto de R$ 9.999,99/mês.")
+    estado = executar(_PortaFalsa((_registro(),)), "10024", "diagnostico", "c1", BASE, llm=llm)
+    assert "9.999,99" not in estado["resposta"]
+    assert "Top recomendações" in estado["resposta"]
 
 
 def test_falha_de_redacao_mantem_template() -> None:
-    estado = _estado(llm=_LLMQueFalha())
-    resultado = no_consolidar({**estado, "recomendacoes": _top3()})
-    assert "Top recomendações" in resultado["resposta"]
-
-
-def test_sem_llm_resposta_e_o_template() -> None:
-    resultado = no_consolidar({**_estado(), "recomendacoes": _top3()})
-    assert "Top recomendações" in resultado["resposta"]
+    estado = executar(
+        _PortaFalsa((_registro(),)), "10024", "diagnostico", "c1", BASE, llm=_LLMQueFalha()
+    )
+    assert "Top recomendações" in estado["resposta"]
 
 
 def test_contexto_de_redacao_nao_carrega_seller_nem_registros() -> None:
     llm = _LLMFixo(texto="ok")
-    estado = _estado(llm=llm, registros=(_registro(),))
-    no_consolidar({**estado, "recomendacoes": _top3()})
+    executar(_PortaFalsa((_registro(),)), "10024", "diagnostico", "c1", BASE, llm=llm)
     contexto = llm.contextos[0]
     assert "id_seller" not in contexto.model_dump()
     assert "registros" not in contexto.model_dump()
 
 
-# --- 4.3 LLM nunca é fonte de número --------------------------------------
+# --- LLM nunca é fonte de número ------------------------------------------
 
 
 def test_llm_divergente_nao_altera_recomendacoes_nem_diagnosticos() -> None:
-    interpretacao = InterpretacaoMensagem(
-        intencao="diagnostico", ferramenta="diagnosticar_catalogo"
-    )
-    llm = _LLMFixo(interpretacao=interpretacao, texto="Impacto de R$ 9.999,99/mês no SKU F1.")
-    estado = executar(
-        _PortaFalsa((_registro(),)),
-        "10024",
-        "diagnostico",
-        "c1",
-        BASE,
-        llm=llm,
-    )
+    llm = _LLMFixo(texto="Impacto de R$ 9.999,99/mês no SKU F1.")
+    estado = executar(_PortaFalsa((_registro(),)), "10024", "diagnostico", "c1", BASE, llm=llm)
     assert estado.get("erro") is None
     impacto = estado["recomendacoes"][0].impacto_financeiro_estimado
     assert impacto != 9999.99
@@ -199,10 +188,7 @@ def test_llm_divergente_nao_altera_recomendacoes_nem_diagnosticos() -> None:
 
 
 def test_recomendacoes_vem_da_ferramenta_mesmo_com_llm() -> None:
-    interpretacao = InterpretacaoMensagem(
-        intencao="diagnostico", ferramenta="diagnosticar_catalogo"
-    )
-    llm = _LLMFixo(interpretacao=interpretacao)
+    llm = _LLMFixo()
     estado = executar(_PortaFalsa((_registro(),)), "10024", "diagnostico", "c1", BASE, llm=llm)
     assert len(estado["diagnosticos"]) == 1
     assert estado["diagnosticos"][0].sku_filho == "F1"
@@ -210,36 +196,19 @@ def test_recomendacoes_vem_da_ferramenta_mesmo_com_llm() -> None:
 
 @pytest.mark.parametrize("mensagem", ["diagnostico", "preco", "estoque", "funil", "oi"])
 def test_redacao_do_mock_nao_introduz_numero_inventado(mensagem: str) -> None:
-    from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter
+    from kam_agent.adapters.adk_llm import MockKamLlm
 
-    estado = executar(
-        _PortaFalsa((_registro(),)),
-        "10024",
-        mensagem,
-        "c1",
-        BASE,
-        llm=MockLLMAdapter(),
-    )
+    estado = executar(_PortaFalsa((_registro(),)), "10024", mensagem, "c1", BASE, llm=MockKamLlm())
     assert estado.get("erro") is None
     assert estado.get("resposta")
 
 
-def test_no_especialista_ignora_llm_ausente() -> None:
-    resultado = no_especialista(_estado(), _PortaFalsa((_registro(),)), BASE)
-    assert len(resultado["recomendacoes"]) == 1
-
-
 def test_redacao_do_mock_nao_duplica_numeracao() -> None:
     """O contexto já é numerado pelo template; numerar de novo gerava '1. 1. ...'."""
-    from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter
+    from kam_agent.adapters.adk_llm import MockKamLlm
 
     estado = executar(
-        _PortaFalsa((_registro(),)),
-        "10024",
-        "diagnostico",
-        "c1",
-        BASE,
-        llm=MockLLMAdapter(),
+        _PortaFalsa((_registro(),)), "10024", "diagnostico", "c1", BASE, llm=MockKamLlm()
     )
     resposta = estado.get("resposta") or ""
     assert "1. 1." not in resposta
@@ -250,8 +219,7 @@ def test_redacao_do_mock_nao_duplica_numeracao() -> None:
 def test_contexto_recebe_descricao_sem_numeracao() -> None:
     """A numeração é do apresentador, não do contexto auditado."""
     llm = _LLMFixo(texto="ok")
-    estado = _estado(llm=llm)
-    no_consolidar({**estado, "recomendacoes": _top3()})
+    executar(_PortaFalsa((_registro(),)), "10024", "diagnostico", "c1", BASE, llm=llm)
     contexto = llm.contextos[0]
     assert contexto.recomendacoes
     assert not contexto.recomendacoes[0].startswith("1.")

@@ -156,7 +156,7 @@ _TERMOS_INTERNOS: frozenset[str] = frozenset(
         "especialista",
         "fallback",
         "validador",
-        "langgraph",
+        "adk",
         "api",
         "endpoint",
         "backend",

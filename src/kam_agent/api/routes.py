@@ -8,14 +8,14 @@ from datetime import date
 
 from fastapi import APIRouter, Depends, Header, Request, Response
 
+from kam_agent.adapters.adk_llm import vertex_ai_disponivel
 from kam_agent.adapters.bigquery_adapter import bigquery_disponivel
 from kam_agent.adapters.card_renderer import chromium_disponivel
 from kam_agent.adapters.firestore_session import firestore_disponivel
-from kam_agent.adapters.vertex_ai_adapter import vertex_ai_disponivel
+from kam_agent.agents.contexto import TurnoConversa
 from kam_agent.agents.graph import executar
 from kam_agent.api.dependencies import (
     obter_porta_dados,
-    obter_porta_llm,
     obter_porta_renderer,
     obter_porta_sessao,
     obter_settings,
@@ -23,7 +23,6 @@ from kam_agent.api.dependencies import (
 from kam_agent.api.schemas import RequisicaoChat, RespostaChat, RespostaHealth
 from kam_agent.config import Settings
 from kam_agent.domain.exceptions import SellerNaoEncontrado
-from kam_agent.ports.llm_port import LLMPort, TurnoConversa
 from kam_agent.ports.renderer_port import RendererPort
 from kam_agent.ports.seller_data import SellerDataPort
 from kam_agent.ports.session_store import SessionStorePort
@@ -174,7 +173,6 @@ def chat(
     response: Response,
     porta_dados: SellerDataPort = Depends(obter_porta_dados),
     sessao: SessionStorePort = Depends(obter_porta_sessao),
-    llm: LLMPort | None = Depends(obter_porta_llm),
     renderer: RendererPort | None = Depends(obter_porta_renderer),
     x_sessao: str | None = Header(default=None, alias="X-Sessao"),
     x_seller: str | None = Header(default=None, alias="X-Seller-Id"),
@@ -191,7 +189,6 @@ def chat(
         mensagem=requisicao.mensagem,
         correlation_id=correlation_id,
         data_referencia=date.today(),
-        llm=llm,
         renderer=renderer,
         turnos=_ler_turnos(sessao, chave_sessao, id_seller),
     )

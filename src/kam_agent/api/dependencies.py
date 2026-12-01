@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
 from fastapi import Depends, Request
 
 from kam_agent.adapters.factory import (
-    build_llm_port,
     build_renderer_port,
     build_seller_data_port,
 )
 from kam_agent.config import Settings
-from kam_agent.ports.llm_port import LLMPort
 from kam_agent.ports.renderer_port import RendererPort
 from kam_agent.ports.seller_data import SellerDataPort
 from kam_agent.ports.session_store import SessionStorePort
+
+if TYPE_CHECKING:
+    pass
 
 
 @lru_cache(maxsize=1)
@@ -41,13 +43,6 @@ def obter_porta_sessao(request: Request) -> SessionStorePort:
     quebraria todo segundo turno.
     """
     return request.app.state.sessao  # type: ignore[no-any-return]
-
-
-def obter_porta_llm(
-    settings: Settings = Depends(obter_settings),
-) -> LLMPort:
-    """Porta de LLM conforme ``LLM_BACKEND``."""
-    return build_llm_port(settings)
 
 
 def obter_porta_renderer(

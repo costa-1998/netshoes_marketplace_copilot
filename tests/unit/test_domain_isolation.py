@@ -1,6 +1,6 @@
-"""Isolamento de camada do domínio (task 2.4).
+"""Isolamento de camada do domínio (task 1.4 da change 012).
 
-O pacote ``domain`` não pode depender de GCP, FastAPI, LangGraph ou
+O pacote ``domain`` não pode depender de GCP, FastAPI, Google ADK ou
 pydantic-settings. A checagem roda em subprocesso limpo para não herdar
 imports do processo de teste.
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 
-PROIBIDOS = ("fastapi", "langgraph", "google.cloud", "pydantic_settings")
+PROIBIDOS = ("fastapi", "google.adk", "google.cloud", "pydantic_settings")
 
 SCRIPT = f"""
 import sys

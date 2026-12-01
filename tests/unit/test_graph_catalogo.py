@@ -11,15 +11,14 @@ from datetime import date, timedelta
 
 import pytest
 
-from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter
+from kam_agent.adapters.adk_llm import MockKamLlm
+from kam_agent.agents.contexto import RedacaoResposta, TurnoConversa
 from kam_agent.agents.graph import (
     MAX_SKUS_CONTEXTO,
     _skus_relevantes,
     executar,
 )
-from kam_agent.agents.state import EstadoAgente
 from kam_agent.domain.models import PerformanceSKU
-from kam_agent.ports.llm_port import TurnoConversa
 from kam_agent.ports.seller_data import DadosSeller
 
 BASE = date(2026, 11, 27)
@@ -98,7 +97,7 @@ def _executar(registros, mensagem: str, *, llm=None, renderer=None, turnos=()):
         mensagem,
         "c1",
         BASE,
-        llm=llm or MockLLMAdapter(),
+        llm=llm or MockKamLlm(),
         renderer=renderer,
         turnos=turnos,
     )
@@ -228,15 +227,16 @@ def test_estado_carrega_os_turnos_recebidos(registros) -> None:
 
 
 def test_contexto_de_redacao_recebe_turnos(registros) -> None:
-    capturado: list[EstadoAgente] = []
+    capturado: list = []
 
-    class _LLMCaptura(MockLLMAdapter):
-        def redigir(self, contexto):
-            capturado.append(contexto)
-            return super().redigir(contexto)
+    class _MockCaptura(MockKamLlm):
+        def _payload(self, llm_request):
+            if llm_request.config.response_schema is RedacaoResposta:
+                capturado.append(self.contexto.contexto)
+            return super()._payload(llm_request)
 
     turnos = (TurnoConversa(papel="seller", texto="falei do SKU 206-0358-026-P"),)
-    _executar(registros, "qual meu principal produto?", llm=_LLMCaptura(), turnos=turnos)
+    _executar(registros, "qual meu principal produto?", llm=_MockCaptura(), turnos=turnos)
     assert capturado[0].turnos == turnos
     assert capturado[0].intencao == "catalogo_sku"
 
@@ -247,18 +247,19 @@ def test_contexto_carrega_a_pergunta_atual(registros) -> None:
     O contexto levava só os turnos; o último texto que o modelo via era a
     pergunta do turno anterior, e a resposta saía defasada em um turno.
     """
-    capturado = []
+    capturado: list = []
 
-    class _LLMCaptura(MockLLMAdapter):
-        def redigir(self, contexto):
-            capturado.append(contexto)
-            return super().redigir(contexto)
+    class _MockCaptura(MockKamLlm):
+        def _payload(self, llm_request):
+            if llm_request.config.response_schema is RedacaoResposta:
+                capturado.append(self.contexto.contexto)
+            return super()._payload(llm_request)
 
     pergunta = "qual o nome do sku SKU 206-0358-026-P"
     _executar(
         registros,
         pergunta,
-        llm=_LLMCaptura(),
+        llm=_MockCaptura(),
         turnos=(TurnoConversa(papel="seller", texto="qual meu principal produto?"),),
     )
     assert capturado[0].mensagem == pergunta

@@ -67,9 +67,9 @@ def test_execucao_consulta_a_porta() -> None:
 
 def test_backend_mock_nao_abre_conexao(monkeypatch: pytest.MonkeyPatch) -> None:
     """``LLM_BACKEND=mock`` não abre socket em nenhuma etapa (task 4.6)."""
+    from kam_agent.adapters.adk_llm import MockKamLlm
     from kam_agent.adapters.card_renderer import MockRenderer
-    from kam_agent.adapters.factory import build_llm_port, build_renderer_port
-    from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter
+    from kam_agent.adapters.factory import build_llm_model, build_renderer_port
     from kam_agent.config import Settings
 
     def _proibido(*args: object, **kwargs: object):
@@ -78,8 +78,8 @@ def test_backend_mock_nao_abre_conexao(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket.socket, "connect", _proibido)
 
     settings = Settings(llm_backend="mock", renderer_backend="mock")
-    llm, renderer = build_llm_port(settings), build_renderer_port(settings)
-    assert isinstance(llm, MockLLMAdapter)
+    llm, renderer = build_llm_model(settings), build_renderer_port(settings)
+    assert isinstance(llm, MockKamLlm)
     assert isinstance(renderer, MockRenderer)
 
     estado = executar(

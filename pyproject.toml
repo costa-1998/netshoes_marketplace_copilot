@@ -9,10 +9,12 @@ dependencies = [
     "uvicorn[standard]>=0.32.0",
     "pydantic>=2.9.0",
     "pydantic-settings>=2.6.0",
-    "langgraph>=0.2.50",
-    "langchain-core>=0.3.15",
-    "langchain-google-vertexai>=2.0.0",
-    "google-genai>=1.0.0",
+    # Orquestração multi-agente pelo framework oficial do Google (change 012).
+    # Substitui langgraph/langchain-*: o código usava só o import de
+    # START/END/StateGraph, e o ADK é a primitiva da mesma plataforma que roda
+    # o Vertex AI.
+    "google-adk>=2.15,<3",
+    "google-genai>=2.34.0",
     "google-cloud-bigquery>=3.25.0",
     "google-cloud-firestore>=2.19.0",
     "sqlglot>=25.30.0",

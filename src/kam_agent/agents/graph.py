@@ -1,9 +1,13 @@
-"""Grafo multi-agente: rotear → especialista → consolidar → renderizar.
+"""Etapas determinísticas do fluxo e fachada de execução (change 012).
 
-O LLM atua em dois pontos e só neles: interpreta a intenção (``no_rotear``) e
-redige o texto consultivo (``no_consolidar``). Números, guardrails e a
-composição do Top 3 vêm sempre das ferramentas determinísticas (design D1/D3).
-Com ``LLM_BACKEND=mock`` ou sem porta de LLM, o fluxo reproduz a change 002.
+As funções deste módulo são as mesmas da versão anterior: elas calculam,
+formatam e consolidam, e não sabem qual framework as executa. A orquestração
+— na ordem em que as etapas rodam — vive em ``agents/adk_pipeline.py``, montada
+com as primitivas do Google ADK.
+
+``executar`` permanece como fachada: a rota HTTP e os testes de integração
+chamam essa função, e trocar o framework de orquestração não deve mudar o
+contrato interno que eles consomem (design D8).
 """
 
 from __future__ import annotations
@@ -15,14 +19,16 @@ from collections.abc import Iterable
 from datetime import date
 from typing import Any
 
-from langgraph.graph import END, START, StateGraph
+from google.genai import types
 
-from kam_agent.adapters.llm_validation import validar_numeros_da_redacao, validar_sem_vazamento
+from kam_agent.agents.contexto import (
+    ContextoRedacao,
+    SkuNoContexto,
+    TurnoConversa,
+)
 from kam_agent.agents.router import (
     ESPECIALISTA_PADRAO,
-    INTENCOES,
     gargalos_por_especialista,
-    rotear,
 )
 from kam_agent.agents.state import EstadoAgente, validar_estado
 from kam_agent.apresentacao import (
@@ -41,17 +47,18 @@ from kam_agent.domain.diagnostic_engine import DiagnosticoSKU, diagnosticar_cata
 from kam_agent.domain.enums import TipoGargalo, TipoRecomendacao
 from kam_agent.domain.guardrails import consolidar_top3, guardrails_da_acao
 from kam_agent.domain.models import PerformanceSKU, Recomendacao
-from kam_agent.ports.llm_port import (
-    ContextoRedacao,
-    InterpretacaoMensagem,
-    SkuNoContexto,
-    TurnoConversa,
-)
 from kam_agent.ports.seller_data import SellerDataPort
 from kam_agent.tools.seller_performance import resumir_performance
 from kam_agent.tools.simulador import simular_preco_sku
 
 logger = logging.getLogger(__name__)
+
+#: Ferramentas que o modelo pode escolher (reexportado de ``agents.router``
+#: para os consumidores que já importavam daqui).
+from kam_agent.agents.router import FERRAMENTAS_CONHECIDAS  # noqa: E402
+
+#: Intenção que aciona o simulador de preço (design D10).
+INTENCAO_PRECO = "preco"
 
 _RECOMENDACAO_POR_GARGALO: dict[TipoGargalo, TipoRecomendacao] = {
     TipoGargalo.RUPTURA_CURVA_A: TipoRecomendacao.REPOSICAO_ESTOQUE,
@@ -60,13 +67,6 @@ _RECOMENDACAO_POR_GARGALO: dict[TipoGargalo, TipoRecomendacao] = {
     TipoGargalo.CANCELAMENTO_ALTO: TipoRecomendacao.INVESTIGAR_CANCELAMENTO,
     TipoGargalo.ATRITO_CHECKOUT: TipoRecomendacao.AJUSTE_FUNIL,
 }
-
-#: Ferramentas que o modelo pode escolher. Qualquer outra é saída fora do
-#: contrato e o fluxo cai para o roteamento determinístico (design D3).
-FERRAMENTAS_CONHECIDAS: frozenset[str] = frozenset({"diagnosticar_catalogo", "simular_preco_sku"})
-
-#: Intenção que aciona o simulador de preço (design D10).
-INTENCAO_PRECO = "preco"
 
 #: Intenções que respondem pergunta pontual, sem lista de Top 3 (D1/D7 da 009).
 INTENCAO_CATALOGO = "catalogo_sku"
@@ -136,59 +136,6 @@ def no_validar(estado: EstadoAgente) -> dict[str, Any]:
             "resposta": "Não foi possível processar: contexto de seller ausente.",
         }
     return {"erro": None}
-
-
-def _interpretacao_util(interpretacao: InterpretacaoMensagem) -> bool:
-    """A interpretação só prossegue se intenção e ferramenta estão no contrato."""
-    if interpretacao.intencao not in (*INTENCOES, ESPECIALISTA_PADRAO):
-        return False
-    return interpretacao.ferramenta in FERRAMENTAS_CONHECIDAS
-
-
-def _rotear_com_llm(estado: EstadoAgente) -> tuple[str, str | None, str | None]:
-    """Interpreta com o modelo; devolve ``(especialista, ferramenta, degradacao)``.
-
-    Qualquer falha — exceção, saída fora do contrato ou porta ausente — recai
-    no roteador determinístico sem interromper a execução (design D3).
-    """
-    mensagem = estado["mensagem"]
-    llm = estado.get("llm")
-    if llm is None:
-        return rotear(mensagem), None, None
-
-    try:
-        interpretacao = llm.interpretar(mensagem)
-    except Exception:  # noqa: BLE001 - falha de LLM não quebra a resposta
-        logger.warning(
-            "Interpretação do LLM falhou; usando roteador determinístico (correlation_id=%s)",
-            estado.get("correlation_id"),
-            exc_info=True,
-        )
-        return rotear(mensagem), None, "llm_interpretacao_falhou"
-
-    if not _interpretacao_util(interpretacao):
-        logger.warning(
-            "Interpretação fora do contrato (%s/%s); usando roteador determinístico "
-            "(correlation_id=%s)",
-            interpretacao.intencao,
-            interpretacao.ferramenta,
-            estado.get("correlation_id"),
-        )
-        return rotear(mensagem), None, "llm_interpretacao_invalida"
-
-    return interpretacao.intencao, interpretacao.ferramenta, None
-
-
-def no_rotear(estado: EstadoAgente) -> dict[str, Any]:
-    """Seleciona o especialista pela intenção, com o LLM quando disponível."""
-    if estado.get("erro"):
-        return {}
-
-    especialista, ferramenta, degradacao = _rotear_com_llm(estado)
-    atualizacao: dict[str, Any] = {"especialista": especialista, "ferramenta": ferramenta}
-    if degradacao is not None:
-        atualizacao["degradacao_llm"] = degradacao
-    return atualizacao
 
 
 def _sku_mencionado(mensagem: str, skus: Iterable[str]) -> str | None:
@@ -646,62 +593,14 @@ def _texto_conversa(estado: EstadoAgente) -> str:
     )
 
 
-def _redigir(
-    estado: EstadoAgente,
-    top3: tuple[Recomendacao, ...],
-    total_bloqueadas: int,
-) -> str:
-    """Tenta a redação do modelo; qualquer desvio cai no fallback da intenção."""
-    llm = estado.get("llm")
-    if llm is None:
-        return _texto_deterministico(estado, top3, total_bloqueadas)
-
-    try:
-        texto = llm.redigir(_contexto_redacao(estado, top3)).texto
-    except Exception:  # noqa: BLE001 - falha de redação não quebra a resposta
-        logger.warning(
-            "Redação do LLM falhou; usando template determinístico (correlation_id=%s)",
-            estado.get("correlation_id"),
-            exc_info=True,
-        )
-        return _texto_deterministico(estado, top3, total_bloqueadas)
-
-    sem_vazamento, termos = validar_sem_vazamento(texto)
-    if not sem_vazamento:
-        logger.warning(
-            "Redação expôs termo interno %s; usando fallback da intenção (correlation_id=%s)",
-            termos,
-            estado.get("correlation_id"),
-        )
-        return _texto_deterministico(estado, top3, total_bloqueadas)
-
-    valido, inventados = validar_numeros_da_redacao(
-        texto,
-        _valores_auditados(estado, top3),
-        skus_auditados=_skus_auditados(estado),
-    )
-    if not valido:
-        logger.warning(
-            "Redação citou números fora do auditado %s; usando template determinístico "
-            "(correlation_id=%s)",
-            inventados,
-            estado.get("correlation_id"),
-        )
-        return _texto_deterministico(estado, top3, total_bloqueadas)
-
-    # A nota 1P explica a ausência de recomendação de preço — faz sentido no
-    # diagnóstico, não numa consulta de catálogo (D7 da 009).
-    if estado.get("especialista") in (
-        INTENCAO_CATALOGO,
-        INTENCAO_FICHA,
-        INTENCAO_CONVERSA,
-    ):
-        return texto
-    return texto + _nota_1p(estado.get("registros") or ())
-
-
 def no_consolidar(estado: EstadoAgente) -> dict[str, Any]:
-    """Remove bloqueadas, aplica Top 3 e monta a resposta final."""
+    """Remove bloqueadas, aplica Top 3 e monta a resposta determinística.
+
+    O texto daqui é o **fallback** do turno, não a resposta final: quem redige
+    é o agente do ADK, e o pipeline substitui ``resposta`` pela redação
+    auditada. Quando o modelo falha ou é reprovado, é este texto que chega ao
+    seller.
+    """
     if estado.get("erro"):
         return {}
 
@@ -709,7 +608,10 @@ def no_consolidar(estado: EstadoAgente) -> dict[str, Any]:
     top3 = consolidar_top3(recomendacoes)
     total_bloqueadas = sum(1 for r in recomendacoes if r.bloqueada)
 
-    return {"recomendacoes": top3, "resposta": _redigir(estado, top3, total_bloqueadas)}
+    return {
+        "recomendacoes": top3,
+        "resposta": _texto_deterministico(estado, top3, total_bloqueadas),
+    }
 
 
 def no_renderizar(estado: EstadoAgente) -> dict[str, Any]:
@@ -747,35 +649,6 @@ def no_renderizar(estado: EstadoAgente) -> dict[str, Any]:
     return {"card_png_base64": base64.b64encode(png).decode("ascii")}
 
 
-def _apos_validar(estado: EstadoAgente) -> str:
-    return "consolidar" if estado.get("erro") else "rotear"
-
-
-def construir_grafo(porta: SellerDataPort, data_referencia: date):
-    """Monta e compila o ``StateGraph`` do copiloto."""
-
-    grafo = StateGraph(EstadoAgente)
-    grafo.add_node("validar", no_validar)
-    grafo.add_node("rotear", no_rotear)
-    grafo.add_node(
-        "especialista",
-        lambda estado: no_especialista(estado, porta, data_referencia),
-    )
-    grafo.add_node("consolidar", no_consolidar)
-    grafo.add_node("renderizar", no_renderizar)
-
-    grafo.add_edge(START, "validar")
-    grafo.add_conditional_edges(
-        "validar", _apos_validar, {"rotear": "rotear", "consolidar": "consolidar"}
-    )
-    grafo.add_edge("rotear", "especialista")
-    grafo.add_edge("especialista", "consolidar")
-    grafo.add_edge("consolidar", "renderizar")
-    grafo.add_edge("renderizar", END)
-
-    return grafo.compile()
-
-
 def executar(
     porta: SellerDataPort,
     id_seller: str,
@@ -786,7 +659,19 @@ def executar(
     renderer=None,
     turnos: tuple[TurnoConversa, ...] = (),
 ) -> EstadoAgente:
-    """Executa o grafo com estado inicial e devolve o estado final."""
+    """Executa o pipeline ADK com o estado inicial e devolve o estado final.
+
+    Fachada preservada (design D8): a rota e os testes chamam esta função, e a
+    troca de framework não deve mudar o contrato que eles consomem.
+
+    ``llm`` mudou de forma: era uma porta com ``interpretar``/``redigir`` e
+    agora é um ``BaseLlm`` do ADK. Aceita os dois — um objeto com esses dois
+    métodos é embrulhado num ``BaseLlm`` compatível — para que a assinatura não
+    quebre quem chama, mas o pipeline sempre roda o ``Workflow`` e o ``Runner``
+    reais.
+    """
+    from kam_agent.config import Settings
+
     estado_inicial: EstadoAgente = {
         "id_seller": id_seller,
         "mensagem": mensagem,
@@ -795,10 +680,15 @@ def executar(
         "renderer": renderer,
         "turnos": turnos,
     }
+    settings = Settings()
+    modelo = _modelo_do_parametro(llm)
+
     try:
-        return construir_grafo(porta, data_referencia).invoke(estado_inicial)
+        return _executar_pipeline(
+            porta, data_referencia, settings, renderer, estado_inicial, modelo
+        )
     except Exception as exc:  # noqa: BLE001 - falha vira estado, não exceção bruta
-        logger.exception("Falha na execução do grafo (correlation_id=%s)", correlation_id)
+        logger.exception("Falha na execução do pipeline (correlation_id=%s)", correlation_id)
         return {
             **estado_inicial,
             "erro": "Falha interna ao processar a solicitação.",
@@ -808,13 +698,125 @@ def executar(
         }
 
 
+def _estado_final(bruto: Any) -> EstadoAgente:
+    """Converte o estado da sessão do ADK no dicionário que a fachada devolve.
+
+    O estado do framework só guarda valores serializáveis, então os turnos
+    voltam como lista de ``dict``. A fachada sempre devolveu
+    ``tuple[TurnoConversa, ...]`` — manter isso evita que todo chamador tenha
+    que reconverter o tipo que já conhecia.
+    """
+    estado = dict(bruto.to_dict() if hasattr(bruto, "to_dict") else bruto)
+    turnos = estado.get("turnos")
+    if isinstance(turnos, list):
+        estado["turnos"] = tuple(TurnoConversa(**t) if isinstance(t, dict) else t for t in turnos)
+    return estado  # type: ignore[return-value]
+
+
+def _modelo_do_parametro(llm: Any) -> Any:
+    """Normaliza o ``llm`` legado da fachada para um ``BaseLlm`` do ADK.
+
+    Três casos: ``None`` (a configuração decide), um ``BaseLlm`` (usado como
+    está) e um objeto com ``interpretar``/``redigir`` — a antiga porta, que os
+    testes ainda passam. O último é embrulhado, porque o pipeline não conhece
+    mais esse contrato.
+    """
+    from google.adk.models import BaseLlm
+
+    if llm is None or isinstance(llm, BaseLlm):
+        return llm
+    if hasattr(llm, "interpretar") and hasattr(llm, "redigir"):
+        from kam_agent.adapters.adk_llm import PortaLegadaLlm
+
+        return PortaLegadaLlm(porta=llm)
+    return llm
+
+
+def _executar_pipeline(
+    porta: SellerDataPort,
+    data_referencia: date,
+    settings: Any,
+    renderer: Any,
+    estado_inicial: EstadoAgente,
+    modelo_injetado: Any = None,
+) -> EstadoAgente:
+    """Roda o ``Workflow`` do ADK e devolve o estado final da sessão.
+
+    A execução roda em thread própria quando já há um event loop ativo: o
+    ``Runner.run`` do ADK abre o próprio loop, e chamá-lo de dentro de um loop
+    em execução levantaria erro. Em contexto síncrono (a rota FastAPI), roda
+    direto.
+    """
+    import asyncio
+    import concurrent.futures
+
+    from google.adk.runners import Runner
+
+    from kam_agent.adapters.adk_llm import preencher_mensagem
+    from kam_agent.adapters.adk_session import SessionStoreBridge
+    from kam_agent.adapters.memory_session_store import MemorySessionStore
+    from kam_agent.agents.adk_pipeline import APP_ADK, construir_pipeline
+
+    grafo, modelo_local = construir_pipeline(
+        porta, data_referencia, settings, renderer, modelo_injetado=modelo_injetado
+    )
+
+    if modelo_local is not None:
+        preencher_mensagem(modelo_local, estado_inicial["mensagem"])
+
+    # A sessão do ADK é efêmera: o histórico real é o que a camada HTTP
+    # gerencia no SessionStorePort. Aqui o pipeline recebe os turnos do turno
+    # corrente no estado inicial.
+    store = MemorySessionStore()
+    bridge = SessionStoreBridge(store, app_name=APP_ADK)
+    chave = f"exec-{estado_inicial['correlation_id']}"
+    store.gravar(
+        chave,
+        estado_inicial["id_seller"],
+        {
+            **estado_inicial,
+            "turnos": [
+                {"papel": t.papel, "texto": t.texto} for t in estado_inicial.get("turnos") or ()
+            ],
+        },
+    )
+
+    def _rodar() -> dict[str, Any]:
+        runner = Runner(app_name=APP_ADK, agent=grafo, session_service=bridge)
+        mensagem = types.Content(role="user", parts=[types.Part(text=estado_inicial["mensagem"])])
+        for evento in runner.run(
+            user_id=estado_inicial["id_seller"],
+            session_id=chave,
+            new_message=mensagem,
+        ):
+            if evento.error_code:
+                raise RuntimeError(evento.error_message or evento.error_code)
+        final = asyncio.run(
+            bridge.get_session(
+                app_name=APP_ADK,
+                user_id=estado_inicial["id_seller"],
+                session_id=chave,
+            )
+        )
+        return _estado_final(final.state if final is not None else estado_inicial)
+
+    try:
+        asyncio.get_running_loop()
+        em_loop = True
+    except RuntimeError:
+        em_loop = False
+
+    if em_loop:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            return executor.submit(_rodar).result()  # type: ignore[return-value]
+    return _rodar()  # type: ignore[return-value]
+
+
 __all__ = [
     "FERRAMENTAS_CONHECIDAS",
-    "construir_grafo",
     "executar",
     "no_consolidar",
     "no_especialista",
     "no_renderizar",
-    "no_rotear",
     "no_validar",
 ]

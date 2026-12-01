@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import pytest
 
+from kam_agent.adapters.adk_llm import MockKamLlm  # noqa: F401  (usado nos testes)
 from kam_agent.adapters.bigquery_adapter import BigQuerySellerAdapter
 from kam_agent.adapters.card_renderer import MockRenderer, PlaywrightCardRenderer
 from kam_agent.adapters.factory import (
-    build_llm_port,
+    build_llm_model,
     build_renderer_port,
     build_seller_data_port,
     build_session_store_port,
 )
 from kam_agent.adapters.memory_session_store import MemorySessionStore
 from kam_agent.adapters.mock_seller_data import CsvMockSellerAdapter
-from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter, VertexAIAdapter
 from kam_agent.config import Settings
 
 
@@ -52,18 +52,20 @@ def test_memory_backend_desconhecido_falha() -> None:
         build_session_store_port(settings)
 
 
-def test_llm_mock_resolve_adapter_mock() -> None:
-    assert isinstance(build_llm_port(Settings(llm_backend="mock")), MockLLMAdapter)
+def test_llm_mock_resolve_modelo_local() -> None:
+    assert isinstance(build_llm_model(Settings(llm_backend="mock")), MockKamLlm)
 
 
-def test_llm_vertexai_resolve_adapter_vertex() -> None:
-    assert isinstance(build_llm_port(Settings(llm_backend="vertexai")), VertexAIAdapter)
+def test_llm_vertexai_resolve_modelo_do_framework() -> None:
+    from google.adk.models import Gemini
+
+    assert isinstance(build_llm_model(Settings(llm_backend="vertexai")), Gemini)
 
 
 def test_llm_backend_desconhecido_falha() -> None:
     settings = Settings.model_construct(llm_backend="openai")
     with pytest.raises(ValueError) as exc:
-        build_llm_port(settings)
+        build_llm_model(settings)
     assert "vertexai" in str(exc.value)
 
 

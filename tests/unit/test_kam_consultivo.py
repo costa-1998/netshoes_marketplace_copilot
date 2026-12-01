@@ -6,15 +6,15 @@ from datetime import date, timedelta
 
 import pytest
 
+from kam_agent.adapters.adk_llm import MockKamLlm
 from kam_agent.adapters.llm_validation import (
     validar_numeros_da_redacao,
     validar_sem_vazamento,
 )
-from kam_agent.adapters.vertex_ai_adapter import MockLLMAdapter
+from kam_agent.agents.contexto import TurnoConversa
 from kam_agent.agents.graph import _skus_relevantes, executar
 from kam_agent.agents.router import rotear
 from kam_agent.domain.models import PerformanceSKU
-from kam_agent.ports.llm_port import TurnoConversa
 from kam_agent.ports.seller_data import DadosSeller
 
 BASE = date(2026, 11, 27)
@@ -38,12 +38,12 @@ class _LLMFixo:
         self._texto = texto
 
     def interpretar(self, mensagem: str):
-        from kam_agent.ports.llm_port import InterpretacaoMensagem
+        from kam_agent.agents.contexto import InterpretacaoMensagem
 
         return InterpretacaoMensagem(intencao="catalogo_sku", ferramenta="diagnosticar_catalogo")
 
     def redigir(self, contexto):
-        from kam_agent.ports.llm_port import RedacaoResposta
+        from kam_agent.agents.contexto import RedacaoResposta
 
         return RedacaoResposta(texto=self._texto)
 
@@ -109,7 +109,7 @@ def _executar(registros, mensagem: str, *, llm=None, turnos=()):
         mensagem,
         "c1",
         BASE,
-        llm=llm if llm is not None else MockLLMAdapter(),
+        llm=llm if llm is not None else MockKamLlm(),
         renderer=None,
         turnos=turnos,
     )

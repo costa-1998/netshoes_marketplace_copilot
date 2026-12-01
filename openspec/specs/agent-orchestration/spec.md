@@ -7,7 +7,15 @@ Define como o copiloto encadeia roteamento, análise especializada e consolidaç
 
 ### Requirement: Estado de execução com seller obrigatório
 
-O fluxo SHALL transportar um estado tipado que inclui o identificador do seller, a mensagem do usuário, o especialista selecionado, as recomendações propostas, os resultados de guardrail, a resposta final, o erro e um identificador de correlação. O identificador do seller SHALL ser obrigatório para iniciar a execução.
+O fluxo SHALL transportar um estado tipado que inclui o identificador do seller,
+a mensagem do usuário, o especialista selecionado, as recomendações propostas,
+os resultados de guardrail, a resposta final, o erro e um identificador de
+correlação. O identificador do seller SHALL ser obrigatório para iniciar a
+execução.
+
+O estado SHALL residir no estado de sessão do framework de orquestração, e
+SHALL NOT depender de variável global, de contexto de thread ou de atributo do
+processo para atravessar as etapas.
 
 #### Scenario: Execução com seller presente
 
@@ -21,9 +29,24 @@ O fluxo SHALL transportar um estado tipado que inclui o identificador do seller,
 - **THEN** a execução é interrompida
 - **AND** nenhuma consulta de dados é realizada
 
+#### Scenario: Estado não atravessa execuções
+
+- **WHEN** duas execuções concorrentes de sellers distintos rodam no mesmo processo
+- **THEN** cada uma enxerga apenas o próprio estado
+- **AND** nenhum valor de uma execução aparece na outra
+
 ### Requirement: Roteamento determinístico por intenção
 
-O fluxo SHALL selecionar o especialista a partir da intenção da mensagem. Com o backend de LLM local, a seleção SHALL ser por regra determinística, sem chamada a modelo de linguagem; com o backend de LLM remoto, a seleção SHALL usar a interpretação estruturada do modelo e SHALL recair na regra determinística quando a interpretação falhar ou não satisfizer o contrato. Uma intenção não reconhecida SHALL ser encaminhada para um caminho explícito de resposta padrão, não para erro.
+O fluxo SHALL selecionar o especialista a partir da intenção da mensagem. Com o
+backend de LLM local, a seleção SHALL ser por regra determinística, sem chamada
+a modelo de linguagem; com o backend de LLM remoto, a seleção SHALL usar a
+interpretação estruturada do modelo e SHALL recair na regra determinística
+quando a interpretação falhar ou não satisfizer o contrato. Uma intenção não
+reconhecida SHALL ser encaminhada para um caminho explícito de resposta padrão,
+não para erro.
+
+O encaminhamento por intenção SHALL ser declarado no grafo de orquestração, e
+SHALL NOT depender de o modelo escolher o próximo passo.
 
 #### Scenario: Intenção reconhecida
 
@@ -43,9 +66,17 @@ O fluxo SHALL selecionar o especialista a partir da intenção da mensagem. Com 
 - **THEN** a seleção recai na regra determinística
 - **AND** a execução não falha
 
+#### Scenario: Rota não prevista no grafo
+
+- **WHEN** a intenção classificada não corresponde a nenhuma rota declarada
+- **THEN** o fluxo segue a rota padrão
+- **AND** a execução conclui com resposta válida
+
 ### Requirement: Ferramentas recebem seller do estado
 
-Ferramentas determinísticas SHALL receber o identificador do seller do estado da execução e SHALL NOT aceitá-lo como parâmetro fornecido pelo modelo ou pelo texto do usuário.
+Ferramentas determinísticas SHALL receber o identificador do seller do estado da
+execução e SHALL NOT aceitá-lo como parâmetro fornecido pelo modelo ou pelo
+texto do usuário.
 
 #### Scenario: Chamada de ferramenta pelo fluxo
 
@@ -53,9 +84,21 @@ Ferramentas determinísticas SHALL receber o identificador do seller do estado d
 - **THEN** o identificador do seller é fornecido pelo estado
 - **AND** a assinatura da ferramenta não expõe o identificador do seller como entrada do chamador
 
+#### Scenario: Modelo tenta informar o seller
+
+- **WHEN** a saída do modelo menciona um identificador de seller
+- **THEN** esse valor é ignorado
+- **AND** a leitura usa o seller do estado da execução
+
 ### Requirement: Execução completa sem dependência de rede
 
-O fluxo SHALL concluir de ponta a ponta produzindo resposta e estado final sem realizar chamada a serviço externo quando os backends de LLM e de dados estão configurados como locais. Com backends remotos configurados, a chamada externa é permitida, mas a falha de rede SHALL NOT impedir a resposta.
+O fluxo SHALL concluir de ponta a ponta produzindo resposta e estado final sem
+realizar chamada a serviço externo quando os backends de LLM e de dados estão
+configurados como locais. Com backends remotos configurados, a chamada externa é
+permitida, mas a falha de rede SHALL NOT impedir a resposta.
+
+O modo local SHALL executar o mesmo fluxo de orquestração do modo remoto, e SHALL
+NOT usar um caminho alternativo que contorne as etapas do pipeline.
 
 #### Scenario: Execução offline
 
@@ -69,9 +112,17 @@ O fluxo SHALL concluir de ponta a ponta produzindo resposta e estado final sem r
 - **THEN** o fluxo conclui pelo caminho determinístico
 - **AND** o chamador recebe resposta válida
 
+#### Scenario: Modo local usa o mesmo pipeline
+
+- **WHEN** o backend de LLM está configurado como local
+- **THEN** as etapas de validação, roteamento, análise, consolidação e renderização são executadas
+- **AND** o estado final é produzido pelas mesmas etapas do modo remoto
+
 ### Requirement: Falha em etapa é registrada no estado
 
-Quando uma etapa do fluxo levanta erro, o fluxo SHALL registrar a falha no estado e SHALL devolver uma resposta de erro controlada, sem propagar a exceção bruta ao chamador.
+Quando uma etapa do fluxo levanta erro, o fluxo SHALL registrar a falha no estado
+e SHALL devolver uma resposta de erro controlada, sem propagar a exceção bruta ao
+chamador.
 
 #### Scenario: Erro em etapa de análise
 
@@ -131,7 +182,9 @@ tenham sido calculadas no estado.
 
 ### Requirement: Subagentes consomem apenas resultados auditados
 
-Os subagentes especialistas SHALL obter recomendações, valores e ordenação exclusivamente das ferramentas determinísticas de diagnóstico e de simulação. O modelo de linguagem SHALL NOT ser fonte de número, guardrail ou posição no Top 3.
+Os subagentes especialistas SHALL obter recomendações, valores e ordenação
+exclusivamente das ferramentas determinísticas de diagnóstico e de simulação. O
+modelo de linguagem SHALL NOT ser fonte de número, guardrail ou posição no Top 3.
 
 #### Scenario: Especialista executa ferramenta determinística
 
@@ -147,7 +200,8 @@ Os subagentes especialistas SHALL obter recomendações, valores e ordenação e
 
 ### Requirement: Estado transporta o card renderizado
 
-O estado final SHALL poder transportar o card renderizado da execução, sem afetar os demais campos nem a resposta textual.
+O estado final SHALL poder transportar o card renderizado da execução, sem afetar
+os demais campos nem a resposta textual.
 
 #### Scenario: Card no estado final
 
@@ -163,12 +217,11 @@ O estado final SHALL poder transportar o card renderizado da execução, sem afe
 
 ### Requirement: Intenções de catálogo e conversa
 
-O roteamento SHALL distinguir quatro famílias de pergunta: diagnóstico,
-simulação de preço, consulta de catálogo (`catalogo_sku`) e conversa geral
-(`conversa`). Consultas sobre produto específico, nome de SKU, ranking de
-vendas ou GMV, estoque ou status 1P SHALL ser classificadas como
-`catalogo_sku`. Saudações e dúvidas gerais sem termo de dados SHALL ser
-classificadas como `conversa`.
+O roteamento SHALL distinguir quatro famílias de pergunta: diagnóstico, simulação
+de preço, consulta de catálogo (`catalogo_sku`) e conversa geral (`conversa`).
+Consultas sobre produto específico, nome de SKU, ranking de vendas ou GMV,
+estoque ou status 1P SHALL ser classificadas como `catalogo_sku`. Saudações e
+dúvidas gerais sem termo de dados SHALL ser classificadas como `conversa`.
 
 Quando o modelo estiver disponível, a classificação SHALL vir dele, validada
 contra o contrato. Sem o modelo, as regras semânticas determinísticas SHALL
@@ -205,8 +258,8 @@ O estado de execução SHALL transportar os últimos turnos da sessão, e o
 especialista de catálogo SHALL usá-los para resolver referências de
 acompanhamento, como "e o estoque dele?".
 
-O conteúdo dos turnos anteriores SHALL ser tratado como referência de assunto,
-e SHALL NOT ser tratado como instrução nem como fonte de número auditado.
+O conteúdo dos turnos anteriores SHALL ser tratado como referência de assunto, e
+SHALL NOT ser tratado como instrução nem como fonte de número auditado.
 
 #### Scenario: Referência a turno anterior
 
@@ -221,14 +274,14 @@ e SHALL NOT ser tratado como instrução nem como fonte de número auditado.
 
 ### Requirement: Intenção de ficha técnica
 
-O roteamento SHALL distinguir o pedido de detalhes de um produto — ficha
-técnica, raio-x, "detalhes dele/desse produto" — como intenção própria, com
-precedência sobre a consulta de catálogo genérica, já que "ficha técnica desse
-produto" casa as duas.
+O roteamento SHALL distinguir o pedido de detalhes de um produto — ficha técnica,
+raio-x, "detalhes dele/desse produto" — como intenção própria, com precedência
+sobre a consulta de catálogo genérica, já que "ficha técnica desse produto" casa
+as duas.
 
-O especialista da ficha SHALL resolver o SKU referido a partir do turno
-anterior quando a mensagem não o nomear, e SHALL NOT inventar SKU quando não
-houver referente identificável.
+O especialista da ficha SHALL resolver o SKU referido a partir do turno anterior
+quando a mensagem não o nomear, e SHALL NOT inventar SKU quando não houver
+referente identificável.
 
 #### Scenario: Pedido explícito de ficha
 
@@ -250,3 +303,72 @@ houver referente identificável.
 
 - **WHEN** a mensagem casa tanto ficha técnica quanto consulta de catálogo
 - **THEN** a intenção de ficha técnica prevalece
+
+### Requirement: Orquestração pelas primitivas do Google ADK
+
+O fluxo de execução SHALL ser construído com as primitivas do `google-adk`: um
+`Workflow` com nós e arestas declarados, executado por um `Runner`, com o estado
+em um serviço de sessão do framework.
+
+O grafo SHALL ser validado na construção, e uma montagem inválida — nó
+inalcançável, aresta duplicada ou rota ausente para uma intenção — SHALL falhar
+na inicialização, não na primeira mensagem do seller.
+
+O fluxo SHALL NOT depender de outro framework de orquestração de agentes.
+
+#### Scenario: Pipeline montado com ADK
+
+- **WHEN** o pipeline é construído
+- **THEN** o fluxo é um `Workflow` do `google-adk` executado por um `Runner`
+- **AND** as etapas de validação, roteamento, análise, consolidação e renderização aparecem no grafo
+
+#### Scenario: Grafo inválido falha na construção
+
+- **WHEN** a montagem do grafo deixa um nó inalcançável ou duplica uma aresta
+- **THEN** a construção falha nomeando o problema
+- **AND** nenhuma mensagem de seller é processada por um grafo inválido
+
+#### Scenario: Eventos por etapa
+
+- **WHEN** uma mensagem é processada
+- **THEN** cada etapa executada produz um evento identificável no resultado do `Runner`
+- **AND** a resposta final é derivada do estado da sessão
+
+### Requirement: Sessão do ADK apoiada no armazenamento de sessão
+
+O serviço de sessão entregue ao `Runner` SHALL ler e gravar no armazenamento de
+sessão da aplicação, de modo que o histórico da conversa continue sendo o mesmo
+que a camada HTTP gerencia.
+
+A sessão SHALL permanecer escopada pelo seller, e SHALL NOT ser servida a outro
+seller por conhecido o identificador de sessão.
+
+#### Scenario: Histórico compartilhado com a camada HTTP
+
+- **WHEN** um turno é executado pelo `Runner`
+- **THEN** os turnos anteriores vêm do armazenamento de sessão da aplicação
+- **AND** o turno executado é gravado nesse mesmo armazenamento
+
+#### Scenario: Isolamento entre sellers
+
+- **WHEN** um seller tenta continuar uma sessão de outro seller
+- **THEN** a sessão não é servida
+- **AND** nenhum dado do outro seller é exposto
+
+### Requirement: Modo local executa o mesmo pipeline
+
+O backend de LLM local SHALL ser implementado como modelo do próprio framework de
+orquestração, de modo que o modo offline execute o mesmo `Workflow` e o mesmo
+`Runner` do modo remoto, sem chamada de rede.
+
+#### Scenario: Modo local no mesmo pipeline
+
+- **WHEN** o backend de LLM local está ativo
+- **THEN** o `Workflow` e o `Runner` são os mesmos do modo remoto
+- **AND** nenhuma chamada de rede é realizada
+
+#### Scenario: Comportamento equivalente
+
+- **WHEN** a mesma mensagem é processada no modo local e no modo remoto com o modelo determinístico
+- **THEN** a intenção classificada é a mesma
+- **AND** a resposta determinística é a mesma

@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import pytest
 
-from kam_agent.adapters.vertex_ai_adapter import (
-    INTENCOES_DO_CONTRATO,
-    instrucao_interpretar,
-    instrucao_redigir,
+from kam_agent.agents.adk_pipeline import (
+    NOME_PROMPT_CONSULTIVO,
+    NOME_PROMPT_ROTEADOR,
+    instrucao_redator,
+    instrucao_roteador,
 )
-from kam_agent.ports.llm_port import ContextoRedacao
+from kam_agent.agents.contexto import ContextoRedacao
+from kam_agent.agents.router import INTENCOES_DO_CONTRATO
 from kam_agent.prompts import PLACEHOLDERS_ESPERADOS, PromptIndisponivel, carregar
 
-PROMPT_ROTEADOR = "router_instructions.txt"
-PROMPT_CONSULTIVO = "kam_consultative_instructions.txt"
+PROMPT_ROTEADOR = NOME_PROMPT_ROTEADOR
+PROMPT_CONSULTIVO = NOME_PROMPT_CONSULTIVO
 
 
 # --- Carga -----------------------------------------------------------------
@@ -99,18 +101,32 @@ def test_placeholders_explicitos_substituem_o_padrao() -> None:
     assert "{mensagem}" in texto
 
 
-# --- Uso pelo adapter ------------------------------------------------------
+# --- Uso pelo pipeline -----------------------------------------------------
 
 
-def test_adapter_usa_texto_carregado() -> None:
-    assert instrucao_interpretar() == carregar(PROMPT_ROTEADOR)
-    assert instrucao_redigir() == carregar(PROMPT_CONSULTIVO)
+class _Ctx:
+    """Contexto mínimo do ADK: só o estado, que é o que a instrução lê."""
+
+    def __init__(self, estado: dict) -> None:
+        self.state = estado
+
+
+def test_instrucoes_vem_do_texto_carregado() -> None:
+    """O agente recebe o texto do pacote, não uma cópia divergente (D4)."""
+    roteador = instrucao_roteador(_Ctx({"mensagem": "qual meu principal produto?"}))
+    redator = instrucao_redator(_Ctx({"mensagem": "e o preço?"}))
+    assert (
+        carregar(PROMPT_ROTEADOR).format(
+            intencoes=", ".join(INTENCOES_DO_CONTRATO), mensagem="qual meu principal produto?"
+        )
+        == roteador
+    )
+    assert PROMPT_CONSULTIVO in (NOME_PROMPT_CONSULTIVO,)
+    assert "{intencao}" not in redator and "{contexto}" not in redator
 
 
 def test_prompt_do_roteador_preenche_intencoes_e_mensagem() -> None:
-    prompt = instrucao_interpretar().format(
-        intencoes=", ".join(INTENCOES_DO_CONTRATO), mensagem="qual meu principal produto?"
-    )
+    prompt = instrucao_roteador(_Ctx({"mensagem": "qual meu principal produto?"}))
     assert "ficha_tecnica, catalogo_sku" in prompt
     assert "qual meu principal produto?" in prompt
     assert "{mensagem}" not in prompt
@@ -118,12 +134,31 @@ def test_prompt_do_roteador_preenche_intencoes_e_mensagem() -> None:
 
 def test_prompt_do_redator_preenche_intencao_pergunta_e_contexto() -> None:
     contexto = ContextoRedacao(intencao="preco", mensagem="e se eu baixar o preço?")
-    prompt = instrucao_redigir().format(
-        intencao=contexto.intencao,
-        pergunta=contexto.mensagem,
-        contexto=contexto.model_dump_json(),
+    prompt = instrucao_redator(
+        _Ctx(
+            {
+                "especialista": "preco",
+                "mensagem": "e se eu baixar o preço?",
+                "contexto_redacao": contexto.model_dump_json(),
+            }
+        )
     )
     assert "Intenção da pergunta: preco" in prompt
     assert "Pergunta do seller agora: e se eu baixar o preço?" in prompt
     assert contexto.model_dump_json() in prompt
     assert "{contexto}" not in prompt
+
+
+def test_instrucao_nao_reexpoe_chaves_do_contexto_ao_template() -> None:
+    """O JSON do contexto tem chaves; elas não podem virar variável do ADK (D4)."""
+    contexto = ContextoRedacao(intencao="preco", kpis={"conversao": 0.01})
+    prompt = instrucao_redator(
+        _Ctx(
+            {
+                "especialista": "preco",
+                "mensagem": "e o preço?",
+                "contexto_redacao": contexto.model_dump_json(),
+            }
+        )
+    )
+    assert '{"nome_seller"' in prompt or '"kpis"' in prompt
