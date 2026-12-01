@@ -120,3 +120,29 @@ def test_afrouxamento_da_forma_nao_afrouxa_o_guardrail() -> None:
     valido, inventados = validar_numeros_da_redacao(texto, [0.018377065422352904, 1234.56])
     assert not valido
     assert 9999.99 in inventados
+
+
+# --- Change 009: SKU puramente numérico ----------------------------------
+
+
+def test_sku_numerico_auditado_nao_conta_como_numero() -> None:
+    """Regressão da 009: ``206-0246-068-6`` virava cinco números e reprovava."""
+    texto = "O SKU 206-0246-068-6 faturou R$ 1.234,56 no período."
+    valido, inventados = validar_numeros_da_redacao(
+        texto, [1234.56], skus_auditados=frozenset({"206-0246-068-6"})
+    )
+    assert valido, inventados
+
+
+def test_sem_conjunto_o_sku_numerico_ainda_vira_numero() -> None:
+    """Sem o conjunto auditado, o comportamento antigo é preservado."""
+    assert extrair_numeros("SKU 206-0246-068-6") == [206.0, 246.0, 68.0, 6.0]
+
+
+def test_codigo_numerico_nao_auditado_reprova() -> None:
+    """Código em formato de SKU que não é do catálogo não vira passe livre."""
+    valido, inventados = validar_numeros_da_redacao(
+        "SKU 999-888-777-6 faturou R$ 1.234,56", [1234.56]
+    )
+    assert not valido
+    assert 999.0 in inventados

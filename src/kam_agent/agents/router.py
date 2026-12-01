@@ -1,18 +1,76 @@
-"""Roteamento determinístico por intenção — sem chamada a LLM (D9)."""
+"""Roteamento determinístico por intenção — sem chamada a LLM (D9).
+
+As intenções são avaliadas em ordem: a primeira que casar vence. A ordem não é
+arbitrária — ``catalogo_sku`` vem antes de ``estoque`` para que "qual o estoque
+do SKU X" seja uma consulta de catálogo, enquanto "estou com ruptura" segue
+como diagnóstico (design D1 da change 009).
+"""
 
 from __future__ import annotations
+
+import re
 
 from kam_agent.domain.enums import TipoGargalo
 
 #: Intenções suportadas e as palavras-chave que as disparam.
+#:
+#: ``catalogo_sku`` responde pergunta sobre produto/SKU/ranking/estoque/1P.
+#: ``conversa`` cobre saudação e dúvida geral sem termo de dados.
 INTENCOES: dict[str, tuple[str, ...]] = {
+    "catalogo_sku": (
+        "qual meu principal produto",
+        "principal produto",
+        "produto mais vendido",
+        "mais vendido",
+        "ranking",
+        "nome do sku",
+        "nome do produto",
+        "nome desse",
+        "qual o nome",
+        "sku",
+        "produto",
+        "produtos",
+        "catálogo",
+        "catalogo",
+        "estoque do sku",
+        "estoque dele",
+        "tem em estoque",
+        "quanto tenho em estoque",
+        "estoque desse",
+        "1p",
+    ),
     "diagnostico": ("diagnostico", "diagnóstico", "gargalo", "problema", "vendas"),
     "preco": ("preco", "preço", "buybox", "buy box", "concorrente"),
     "estoque": ("estoque", "ruptura", "reposicao", "reposição", "cobertura"),
     "funil": ("funil", "checkout", "carrinho", "conversao", "conversão", "cancelamento"),
+    "conversa": (
+        "oi",
+        "olá",
+        "ola",
+        "bom dia",
+        "boa tarde",
+        "boa noite",
+        "tudo bem",
+        "obrigado",
+        "obrigada",
+        "valeu",
+        "quem é você",
+        "quem e voce",
+        "o que você faz",
+        "o que voce faz",
+    ),
 }
 
 ESPECIALISTA_PADRAO = "padrao"
+
+#: Códigos de SKU no texto: blocos alfanuméricos separados por hífen, com ao
+#: menos um dígito. Cobre ``C79-1588-010-38`` e ``206-0246-068-6``.
+_PADRAO_SKU = re.compile(r"\b[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+\b")
+
+
+def _tem_codigo_de_sku(texto: str) -> bool:
+    """True quando o texto cita algo com cara de código de SKU."""
+    return any(any(c.isdigit() for c in token) for token in _PADRAO_SKU.findall(texto))
 
 
 def rotear(mensagem: str) -> str:
@@ -22,6 +80,12 @@ def rotear(mensagem: str) -> str:
     Intenção não reconhecida cai no especialista padrão, não em erro.
     """
     texto = (mensagem or "").lower()
+
+    # Código de SKU explícito é sinal forte de consulta de catálogo, mesmo que
+    # a mensagem traga outra palavra-chave ("qual o estoque do SKU 206-...").
+    if _tem_codigo_de_sku(texto):
+        return "catalogo_sku"
+
     for especialista, palavras in INTENCOES.items():
         if any(palavra in texto for palavra in palavras):
             return especialista
@@ -29,7 +93,12 @@ def rotear(mensagem: str) -> str:
 
 
 def gargalos_por_especialista(especialista: str) -> tuple[TipoGargalo, ...]:
-    """Gargalos que o especialista investiga."""
+    """Gargalos que o especialista investiga.
+
+    ``catalogo_sku`` e ``conversa`` não investigam gargalo: devolvem ``()``, e
+    o chamador interpreta vazio como "não filtrar" — as recomendações seguem
+    sendo calculadas no estado, mas não são apresentadas nessas intenções.
+    """
     mapa = {
         "diagnostico": (
             TipoGargalo.RUPTURA_CURVA_A,

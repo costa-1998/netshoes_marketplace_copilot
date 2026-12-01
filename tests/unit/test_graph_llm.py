@@ -103,10 +103,11 @@ def test_interpretacao_invalida_cai_no_deterministico() -> None:
     assert resultado["degradacao_llm"] == "llm_interpretacao_invalida"
 
 
-def test_interpretacao_com_intencao_desconhecida_cai_no_padrao() -> None:
+def test_interpretacao_com_intencao_desconhecida_cai_no_deterministico() -> None:
+    """Intenção fora do contrato recai no roteador; "oi" agora é ``conversa``."""
     llm = _LLMFixo(InterpretacaoMensagem(intencao="financeiro", ferramenta="diagnosticar_catalogo"))
     resultado = no_rotear(_estado("oi", llm=llm))
-    assert resultado["especialista"] == "padrao"
+    assert resultado["especialista"] == "conversa"
     assert resultado["degradacao_llm"] == "llm_interpretacao_invalida"
 
 

@@ -44,17 +44,27 @@ _TEM_LETRA = re.compile(r"[A-Za-z]")
 _TEM_DIGITO = re.compile(r"\d")
 
 
-def _remover_identificadores(texto: str) -> str:
-    """Apaga tokens alfanuméricos que misturam letra e dígito (códigos de SKU).
+def _remover_identificadores(texto: str, skus_auditados: frozenset[str] = frozenset()) -> str:
+    """Apaga tokens que são identificadores, não valores.
+
+    Dois critérios, nesta ordem:
+
+    1. código de SKU conhecido do estado — inclusive puramente numérico, como
+       ``206-0246-068-6`` (design D4 da change 009). É o único critério seguro
+       para código numérico: uma heurística de formato apagaria valor legítimo;
+    2. token que mistura letra e dígito, como ``C79-1588-010-38``.
 
     Notação científica é preservada: ``1.5e-7`` também mistura letra e dígito,
     mas é um valor, não um identificador.
     """
+    auditados = {sku.lower() for sku in skus_auditados}
 
     def _apagar(match: re.Match[str]) -> str:
         token = match.group()
         if _PADRAO_CIENTIFICO.fullmatch(token):
             return token
+        if token.lower() in auditados:
+            return " "
         if _TEM_LETRA.search(token) and _TEM_DIGITO.search(token):
             return " "
         return token
@@ -90,11 +100,17 @@ def _normalizar(token: str) -> float | None:
         return None
 
 
-def extrair_numeros(texto: str) -> list[float]:
+def extrair_numeros(
+    texto: str,
+    skus_auditados: frozenset[str] = frozenset(),
+) -> list[float]:
     """Extrai os números citados em um texto em português.
 
-    Códigos de SKU (tokens que misturam letra e dígito) são descartados: são
-    identificadores auditados, não valores.
+    Códigos de SKU são descartados: são identificadores auditados, não valores.
+    Isso vale para os alfanuméricos (``C79-1588-010-38``) e, quando o conjunto
+    de SKUs do estado é informado, também para os puramente numéricos
+    (``206-0246-068-6``) — sem o conjunto, o código numérico seria lido como
+    cinco valores e reprovaria toda redação que o citasse.
 
     A notação científica é consumida primeiro e substituída por um espaço, para
     que ``1.5e-7`` não seja partido em ``1.5`` e ``7`` pelo padrão decimal.
@@ -110,7 +126,7 @@ def extrair_numeros(texto: str) -> list[float]:
 
     restante = _PADRAO_CIENTIFICO.sub(_consumir_cientifico, restante)
 
-    for match in _PADRAO_NUMERO.finditer(_remover_identificadores(restante)):
+    for match in _PADRAO_NUMERO.finditer(_remover_identificadores(restante, skus_auditados)):
         valor = _normalizar(match.group())
         if valor is not None:
             numeros.append(valor)
@@ -128,15 +144,19 @@ def _permitido(valor: float, permitidos: Iterable[float]) -> bool:
 def validar_numeros_da_redacao(
     texto: str,
     valores_permitidos: Iterable[float],
+    skus_auditados: frozenset[str] = frozenset(),
 ) -> tuple[bool, tuple[float, ...]]:
     """Valida que todo número da redação existe no conjunto auditado.
 
     Devolve ``(valido, inventados)``. Números estruturais (1..3, 30, 100) são
     sempre aceitos, porque contagens de recomendação e percentuais de exibição
-    aparecem legitimamente na redação.
+    aparecem legitimamente na redação. ``skus_auditados`` são os códigos do
+    catálogo, descartados da extração como identificadores.
     """
     auditados = tuple(valores_permitidos) + tuple(NUMEROS_ESTRUTURAIS)
     inventados = tuple(
-        numero for numero in extrair_numeros(texto) if not _permitido(numero, auditados)
+        numero
+        for numero in extrair_numeros(texto, skus_auditados)
+        if not _permitido(numero, auditados)
     )
     return (not inventados, inventados)

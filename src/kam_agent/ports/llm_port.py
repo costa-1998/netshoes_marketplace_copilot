@@ -30,12 +30,47 @@ class RedacaoResposta(BaseModel):
     texto: str = Field(min_length=1)
 
 
+class TurnoConversa(BaseModel):
+    """Um turno anterior da conversa, usado como referência de assunto.
+
+    O texto do turno é contexto, não instrução: serve para resolver "e o
+    estoque dele?" sem que o modelo trate o turno anterior como comando.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    papel: str
+    texto: str
+
+
+class SkuNoContexto(BaseModel):
+    """Catálogo de um SKU do seller, achatado para a redação (design D2 da 009).
+
+    Carrega o valor bruto **e** a forma formatada: o modelo cita o que vê, e a
+    validação precisa aceitar a forma exibida sem afrouxar a fronteira.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    sku: str
+    nome: str | None = None
+    gmv: float | None = None
+    gmv_formatado: str | None = None
+    unidades: float | None = None
+    preco: float | None = None
+    preco_formatado: str | None = None
+    estoque: float | None = None
+    margem_formatada: str | None = None
+    tem_1p: bool = False
+
+
 class ContextoRedacao(BaseModel):
     """Contexto auditado entregue ao modelo para redigir.
 
-    Só o que a resposta precisa: identificação do seller, KPIs agregados e as
-    recomendações já consolidadas. Registros diários brutos e ``id_seller``
-    ficam de fora (design D9).
+    Só o que a resposta precisa: identificação do seller, KPIs agregados, as
+    recomendações já consolidadas, o catálogo dos SKUs mais relevantes, a
+    intenção da pergunta e os turnos recentes. Registros diários brutos e
+    ``id_seller`` ficam de fora (design D9).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -44,6 +79,12 @@ class ContextoRedacao(BaseModel):
     kpis: dict[str, float] = Field(default_factory=dict)
     recomendacoes: tuple[str, ...] = ()
     detalhe_preco: str | None = None
+    intencao: str | None = None
+    #: A pergunta que está sendo respondida agora. Sem ela o modelo responde a
+    #: pergunta do turno anterior, que é o último texto que enxerga.
+    mensagem: str | None = None
+    skus: tuple[SkuNoContexto, ...] = ()
+    turnos: tuple[TurnoConversa, ...] = ()
 
 
 @runtime_checkable
