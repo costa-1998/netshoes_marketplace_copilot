@@ -80,6 +80,8 @@ mandando só esse valor — sem reenviar `X-Seller-Id`:
 curl -s http://127.0.0.1:8000/health
 
 # Contato proativo: diagnóstico, plano na sessão e mensagem de abertura.
+# O corpo é opcional: {"ocasiao": "black_friday"} força a ocasião comercial;
+# sem corpo, ela é inferida pela data.
 SESSAO=$(curl -s -X POST http://127.0.0.1:8000/outreach \
   -H 'X-Seller-Id: 10026' \
   | python3 -c 'import sys,json; print(json.load(sys.stdin)["sessao_id"])')
@@ -324,6 +326,28 @@ for d in diagnosticar_catalogo_do_seller(porta, {'id_seller': '10024'}, date(202
   O estoque próprio da Netshoes trava a ação de preço em silêncio: a razão nunca é explicada
   ao seller.
 
+### Identidade, agrupamento e crescimento (change 015)
+
+- **Todo produto é citado como `Nome (SKU)`** — no chat, na ficha técnica, na abertura
+  proativa e no card PNG. Sem o nome no contexto, a referência é `(SKU)`, nunca o código nu:
+  `apresentacao.identidade_produto` é a única função que monta essa forma.
+- **Agrupamento de ações idênticas** — `domain/agrupamento.py` é camada de apresentação sobre
+  o Top 3: três SKUs que pedem o mesmo ajuste viram **uma** ação, com o impacto individual de
+  cada um e o combinado. O impacto combinado fica ausente quando algum item não foi medido, e
+  o limite de três recomendações não muda.
+- **Percentual exato de ajuste** — `apresentacao.frase_ajuste_percentual` transforma o delta
+  já auditado na frase de competitividade ("reduza o preço em **7,5%** para igualar a oferta
+  vencedora"). Só aparece quando a simulação de preço aprova o corte.
+- **Ascensão de Curva B** — `domain/ascensao.py` avalia SKUs de Curva B **sem gargalo** que
+  reúnam dois de três sinais medidos (crescimento de navegação, participação na receita, gap
+  de preço até o vencedor). A oportunidade aparece como alavanca de crescimento, em seção
+  separada do Top 3, **sem impacto em reais**.
+- **Calendário comercial** — `domain/calendario_comercial.py` infere a ocasião pela data
+  (rotina de segunda, 11/11, Dia das Mães, Dia dos Pais, Black Friday, Natal, Dia do
+  Consumidor) e cruza categoria e nome dos SKUs para destacar os produtos com maior potencial
+  no pico de procura. `POST /outreach` aceita `{"ocasiao": "..."}` opcional, que prevalece
+  sobre a data.
+
 ## Qualidade
 
 ```bash
@@ -338,7 +362,9 @@ src/kam_agent/
 ├── config.py        # Settings (pydantic-settings), backends validados
 ├── apresentacao.py  # formatação pt-BR e KPIs agregados (card e redação)
 ├── domain/          # enums, modelos Pydantic, guardrails puros, exceções,
-│                    # aggregation (consolidação), diagnostic_engine, price_simulation
+│                    # aggregation (consolidação), diagnostic_engine, price_simulation,
+│                    # agrupamento (ações idênticas), ascensao (Curva B),
+│                    # calendario_comercial (ocasião + produtos sazonais)
 ├── ports/           # SellerDataPort, SessionStorePort, RendererPort
 ├── adapters/        # schema_mapping, mock CSV, bigquery_adapter, sessão, factory,
 │                    # adk_llm (MockKamLlm + Gemini), adk_session, llm_validation,

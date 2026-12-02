@@ -22,6 +22,8 @@ from typing import Any
 from google.genai import types
 
 from kam_agent.agents.contexto import (
+    AcaoNoContexto,
+    AscensaoNoContexto,
     ContextoRedacao,
     SkuNoContexto,
     TurnoConversa,
@@ -35,10 +37,13 @@ from kam_agent.apresentacao import (
     FICHA_INDISPONIVEL,
     ROTULO_ACAO,
     ROTULO_GARGALO,
+    enfatizar,
     ficha_tecnica,
     formatar_moeda,
     formatar_percentual,
+    frase_acao_agrupada,
     gmv_agregado,
+    identidade_produto,
     nome_exibicao,
     participacao_na_receita,
     participacao_top3,
@@ -121,7 +126,9 @@ def _recomendar_do_diagnostico(diagnostico: DiagnosticoSKU) -> Recomendacao | No
         return None
     return Recomendacao(
         tipo=diagnostico.acao_recomendada,
-        impacto_financeiro_estimado=diagnostico.impacto_mensal_estimado or 0.0,
+        # ``None`` continua ``None`` (D2/014): ``or 0.0`` transformava "não
+        # medido" em "zero" e contaminava o impacto combinado do grupo (D3/015).
+        impacto_financeiro_estimado=diagnostico.impacto_mensal_estimado,
         justificativa=diagnostico.motivo,
         sku_pai=diagnostico.sku_pai,
         sku_filho=diagnostico.sku_filho,
@@ -227,6 +234,7 @@ def no_especialista(
         "guardrails": tuple(g for d in diagnosticos for g in d.guardrails),
         "seller": porta.ler_seller(estado["id_seller"]),
         "simulacao_preco": None,
+        "ascensoes": _ascensoes(consolidados, diagnosticos, registros),
     }
 
     if estado.get("ferramenta") == "simular_preco_sku" or especialista == INTENCAO_PRECO:
@@ -235,6 +243,41 @@ def no_especialista(
         )
 
     return atualizacao
+
+
+def _ascensoes(
+    consolidados: Iterable,
+    diagnosticos: Iterable[DiagnosticoSKU],
+    registros: Iterable[PerformanceSKU],
+):
+    """Oportunidades de ascensão de Curva B (D5/015).
+
+    A variação de navegação é calculada **por SKU**: a alavanca fala do
+    crescimento daquele item, e usar a variação da loja inteira atribuiria a um
+    SKU o movimento de outro.
+    """
+    from kam_agent.domain.ascensao import avaliar_ascensoes
+
+    consolidados = tuple(consolidados)
+    por_sku: dict[str, list[PerformanceSKU]] = {}
+    for registro in registros:
+        identidade = registro.sku_filho or registro.sku_pai
+        if identidade:
+            por_sku.setdefault(identidade, []).append(registro)
+
+    variacoes = {
+        identidade: variacao
+        for identidade, lista in por_sku.items()
+        if (variacao := variacao_de_navegacao(lista)) is not None
+    }
+    receita_total = sum(c.receita_faturada or 0.0 for c in consolidados)
+
+    return avaliar_ascensoes(
+        consolidados,
+        diagnosticos=diagnosticos,
+        variacoes_navegacao=variacoes,
+        receita_total=receita_total,
+    )
 
 
 def _simular_preco(
@@ -265,18 +308,97 @@ def _simular_preco(
     )
 
 
-def _descrever_recomendacao(recomendacao: Recomendacao) -> str:
+def _descrever_recomendacao(recomendacao: Recomendacao, nomes: dict[str, str] | None = None) -> str:
     """Descrição da recomendação, **sem** numeração.
 
     A numeração é responsabilidade de quem apresenta (template ou redator).
     Numerar aqui duplicaria o item em quem também numera — foi o bug do
     ``1. 1. Repor estoque``.
+
+    O produto é identificado por ``Nome (SKU)`` (D1/015) e o impacto vai em
+    negrito (D2/015): é o número que decide a prioridade do seller.
     """
+    nomes = nomes or {}
+    identidade = recomendacao.sku_filho or recomendacao.sku_pai
+    produto = identidade_produto(nomes.get(identidade), identidade)
+    impacto = (
+        f"{enfatizar(formatar_moeda(recomendacao.impacto_financeiro_estimado))}/mês"
+        if recomendacao.impacto_financeiro_estimado is not None
+        else "não estimado"
+    )
     return (
         f"{ROTULO_ACAO.get(recomendacao.tipo.value, recomendacao.tipo.value)} — "
-        f"SKU {recomendacao.sku_filho or recomendacao.sku_pai} "
+        f"{produto} "
         f"({ROTULO_GARGALO.get(recomendacao.gargalo.value, recomendacao.gargalo.value)}; "
-        f"impacto estimado {formatar_moeda(recomendacao.impacto_financeiro_estimado)}/mês)"
+        f"impacto estimado {impacto})"
+    )
+
+
+def _nomes_do_catalogo(estado: EstadoAgente) -> dict[str, str]:
+    """Identidade do SKU → nome do produto, para o texto e o card (D1/015)."""
+    return {
+        (c.sku_filho or c.sku_pai): c.nome_produto
+        for c in (estado.get("consolidados") or ())
+        if (c.sku_filho or c.sku_pai) and c.nome_produto
+    }
+
+
+def _acoes_do_top3(estado: EstadoAgente, top3: tuple[Recomendacao, ...]):
+    """Top 3 agrupado por ação idêntica (D3/015)."""
+    from kam_agent.domain.agrupamento import agrupar_recomendacoes
+
+    return agrupar_recomendacoes(top3)
+
+
+def _acoes_no_contexto(
+    estado: EstadoAgente, top3: tuple[Recomendacao, ...]
+) -> tuple[AcaoNoContexto, ...]:
+    """Ações agrupadas no DTO da redação (D3/015)."""
+    from kam_agent.agents.contexto import AcaoNoContexto, ItemAcaoNoContexto
+
+    nomes = _nomes_do_catalogo(estado)
+    acoes: list[AcaoNoContexto] = []
+    for acao in _acoes_do_top3(estado, top3):
+        acoes.append(
+            AcaoNoContexto(
+                acao=ROTULO_ACAO.get(acao.tipo.value, acao.tipo.value),
+                gargalo=ROTULO_GARGALO.get(
+                    acao.gargalo_principal.value, acao.gargalo_principal.value
+                ),
+                quantidade=acao.quantidade,
+                itens=tuple(
+                    ItemAcaoNoContexto(
+                        produto=identidade_produto(nomes.get(item.identidade), item.identidade),
+                        sku=item.identidade,
+                        impacto_estimado=item.impacto,
+                        impacto_formatado=(
+                            formatar_moeda(item.impacto) if item.impacto is not None else None
+                        ),
+                    )
+                    for item in acao.itens
+                ),
+                impacto_combinado=acao.impacto_combinado,
+                impacto_combinado_formatado=(
+                    formatar_moeda(acao.impacto_combinado)
+                    if acao.impacto_combinado is not None
+                    else None
+                ),
+            )
+        )
+    return tuple(acoes)
+
+
+def _ascensoes_no_contexto(estado: EstadoAgente) -> tuple[AscensaoNoContexto, ...]:
+    """Oportunidades de ascensão no DTO da redação (D5/015)."""
+    from kam_agent.agents.contexto import AscensaoNoContexto
+
+    return tuple(
+        AscensaoNoContexto(
+            produto=identidade_produto(oportunidade.nome_produto, oportunidade.identidade),
+            sku=oportunidade.identidade,
+            sinais=tuple(sinal.descricao for sinal in oportunidade.sinais),
+        )
+        for oportunidade in (estado.get("ascensoes") or ())
     )
 
 
@@ -345,6 +467,10 @@ def _agregados(
     return agregados
 
 
+#: Agregados que são fração e cujo texto aparece em pontos percentuais.
+_AGREGADOS_PERCENTUAIS: frozenset[str] = frozenset({"participacao_top3", "variacao_navegacao"})
+
+
 def _valores_auditados(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> tuple[float, ...]:
     """Conjunto fechado de números que a redação pode citar (design D1/D2).
 
@@ -352,19 +478,47 @@ def _valores_auditados(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> 
     delas que o modelo vai citá-lo: arredondado se copiar do contexto, bruto se
     recomputar a partir dos mesmos dados.
     """
-    valores: list[float] = [r.impacto_financeiro_estimado for r in top3]
+    valores: list[float] = [
+        r.impacto_financeiro_estimado for r in top3 if r.impacto_financeiro_estimado is not None
+    ]
     valores.extend(estado.get("valores_plano") or ())
 
-    for agregado in _agregados(
+    # O impacto combinado da ação agrupada (D3/015) é uma soma que o texto
+    # cita: sem entrar no conjunto, toda redação com "Juntos: R$ X" seria
+    # reprovada por número inventado.
+    for acao in _acoes_do_top3(estado, top3):
+        if acao.impacto_combinado is not None:
+            valores.append(acao.impacto_combinado)
+
+    # Os percentuais das oportunidades de ascensão (D5/015) também são citados.
+    for oportunidade in estado.get("ascensoes") or ():
+        for sinal in oportunidade.sinais:
+            valores.append(sinal.valor)
+            arredondado = round(sinal.valor, PRECISAO_KPI)
+            if arredondado != sinal.valor:
+                valores.append(arredondado)
+
+    for nome, agregado in _agregados(
         estado.get("consolidados") or (),
         estado.get("kpis_auditados"),
         top3=top3,
         estado_registros=estado.get("registros") or (),
-    ).values():
+    ).items():
         valores.append(agregado)
         arredondado = round(agregado, PRECISAO_KPI)
         if arredondado != agregado:
             valores.append(arredondado)
+        # Indicador percentual é citado em pontos ("3,34%"), não em fração: o
+        # contexto o entrega como ``0.0334`` e o modelo converte. Sem a forma
+        # em pontos, toda redação que citasse a variação seria reprovada por
+        # número inventado.
+        if nome in _AGREGADOS_PERCENTUAIS:
+            # "caiu 3,34%" cita a magnitude; "-3,34%" cita o sinal. As duas
+            # formas são o mesmo dado auditado, e o validador precisa aceitar
+            # ambas — a queda é informação, não valor novo.
+            for forma in (agregado * 100.0, abs(agregado) * 100.0):
+                valores.append(forma)
+                valores.append(round(forma, 2))
 
     # Só preço entra no conjunto auditado. ``rentabilidade_projetada`` e
     # ``margem_projetada`` ficam de fora de propósito (D3/014): são métricas
@@ -534,7 +688,7 @@ def _contexto_redacao(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> C
         nome_seller=getattr(seller, "nome_seller", None),
         nome_fantasia=getattr(seller, "nome_fantasia", None),
         kpis=kpis,
-        recomendacoes=tuple(_descrever_recomendacao(r) for r in top3),
+        recomendacoes=tuple(_descrever_recomendacao(r, _nomes_do_catalogo(estado)) for r in top3),
         detalhe_preco=_detalhe_preco(estado.get("simulacao_preco")),
         intencao=estado.get("especialista"),
         mensagem=estado.get("mensagem"),
@@ -544,6 +698,9 @@ def _contexto_redacao(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> C
         modo="proativo" if estado.get("modo") == "proativo" else "consultivo",
         gargalos_proativos=_gargalos_proativos(estado),
         plano_gargalo=_gargalo_do_plano(estado, ordem_foco),
+        acoes_agrupadas=_acoes_no_contexto(estado, top3),
+        ascensoes=_ascensoes_no_contexto(estado),
+        ocasiao_comercial=estado.get("ocasiao_comercial"),
     )
 
 
@@ -599,14 +756,39 @@ def _texto_deterministico(
             f"{total_bloqueadas} recomendação(ões) bloqueada(s) por guardrail."
         )
     else:
-        linhas = [_linha_recomendacao(i, r) for i, r in enumerate(top3, start=1)]
+        # Uma linha por ação, não por SKU (D3/015): três itens com o mesmo
+        # ajuste viram um comando só, com o impacto somado.
+        nomes = _nomes_do_catalogo(estado)
+        linhas = [
+            f"{indice}. {frase_acao_agrupada(acao, nomes)}"
+            for indice, acao in enumerate(_acoes_do_top3(estado, top3), start=1)
+        ]
         resposta = "Top recomendações:\n" + "\n".join(linhas)
 
     detalhe = _detalhe_preco(estado.get("simulacao_preco"))
     if detalhe:
         resposta += f"\n\n{detalhe}"
 
+    resposta += _texto_ascensoes(estado)
+
     return resposta
+
+
+def _texto_ascensoes(estado: EstadoAgente) -> str:
+    """Seção de oportunidades de crescimento, separada do Top 3 (D5/015).
+
+    Ascensão não é gargalo e não ocupa vaga no Top 3: ela é apresentada depois,
+    como caminho de crescimento. Sem número em reais — só os sinais medidos.
+    """
+    ascensoes = estado.get("ascensoes") or ()
+    if not ascensoes:
+        return ""
+    linhas = ["", "Oportunidades de crescimento:"]
+    for oportunidade in ascensoes:
+        produto = identidade_produto(oportunidade.nome_produto, oportunidade.identidade)
+        sinais = "; ".join(sinal.descricao for sinal in oportunidade.sinais)
+        linhas.append(f"- {produto}: {sinais}.")
+    return "\n".join(linhas)
 
 
 def _texto_catalogo(estado: EstadoAgente) -> str:
@@ -621,10 +803,12 @@ def _texto_catalogo(estado: EstadoAgente) -> str:
 
     linhas = ["Seus produtos de maior receita no período:"]
     for posicao, sku in enumerate(skus[:5], start=1):
-        nome = sku.nome or sku.sku
         receita = sku.gmv_formatado or formatar_moeda(sku.gmv)
         estoque = f", estoque {int(sku.estoque)} un." if sku.estoque is not None else ""
-        linhas.append(f"{posicao}. {nome} — SKU {sku.sku}: {receita}{estoque}")
+        # ``Nome (SKU)`` (D1/015): o código sozinho não é reconhecível no
+        # WhatsApp, e a lista é a resposta que o seller lê primeiro.
+        produto = identidade_produto(sku.nome, sku.sku)
+        linhas.append(f"{posicao}. {produto}: {enfatizar(receita)}{estoque}")
     return "\n".join(linhas)
 
 

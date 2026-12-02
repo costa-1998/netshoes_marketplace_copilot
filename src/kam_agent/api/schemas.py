@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from kam_agent.domain.calendario_comercial import OcasaoComercial
+
 
 class RequisicaoChat(BaseModel):
     """Corpo aceito por ``POST /chat``."""
@@ -60,12 +62,29 @@ class GargaloResumo(BaseModel):
     impacto_formatado: str | None = None
 
 
+class RequisicaoOutreach(BaseModel):
+    """Corpo aceito por ``POST /outreach`` — opcional (change 015, design D6).
+
+    Só a ocasião comercial. O ``id_seller`` continua vindo da sessão
+    autenticada: campo de seller no corpo é descartado como no chat.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    #: Ocasião do disparo. Ausente, é inferida pela data de referência; valor
+    #: fora do conjunto aceito é rejeitado com 422, nunca ignorado.
+    ocasiao: OcasaoComercial | None = None
+
+
 class RespostaOutreach(BaseModel):
     """Resposta do contato proativo.
 
     ``card_png_base64`` é opcional: ausência de card é ``None``, não erro. A
     sessão vai no corpo e no header ``X-Sessao``, como no chat — é o que faz o
     turno seguinte encontrar o plano gravado.
+
+    ``ocasiao`` é aditiva (change 015): informa a ocasião efetivamente
+    aplicada, inclusive quando foi inferida pela data.
     """
 
     resposta: str
@@ -74,6 +93,7 @@ class RespostaOutreach(BaseModel):
     sessao_id: str = ""
     gargalos_resumo: list[GargaloResumo] = Field(default_factory=list)
     card_png_base64: str | None = None
+    ocasiao: str | None = None
 
 
 class RespostaHealth(BaseModel):

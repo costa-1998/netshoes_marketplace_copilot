@@ -466,12 +466,15 @@ def consolidar_top3(
 
     Desempate determinístico: impacto decrescente, depois ``sku_pai`` e
     ``tipo`` em ordem lexicográfica — estável entre execuções (D2).
+
+    Impacto ausente vai para o fim (015): ele não é zero, e ordenar como zero
+    o colocaria à frente de um impacto medido pequeno.
     """
     aprovadas = [r for r in recomendacoes if not r.bloqueada]
     ordenadas = sorted(
         aprovadas,
         key=lambda r: (
-            -r.impacto_financeiro_estimado,
+            -(r.impacto_financeiro_estimado if r.impacto_financeiro_estimado is not None else -1.0),
             r.sku_pai,
             r.sku_filho or "",
             r.tipo.value,

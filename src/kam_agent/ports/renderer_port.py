@@ -7,17 +7,32 @@ from typing import Protocol, runtime_checkable
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class RecomendacaoCard(BaseModel):
-    """Uma recomendação já formatada para exibição."""
+class ItemAcaoCard(BaseModel):
+    """Um produto dentro de uma ação do card (change 015, design D3)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    produto: str
+    sku: str
+    impacto_formatado: str
+
+
+class AcaoCard(BaseModel):
+    """Uma ação do card, com todos os SKUs que a compartilham (change 015).
+
+    Antes havia uma entrada por SKU, e três itens com o mesmo ajuste viravam
+    três blocos idênticos no card. Agora a ação aparece uma vez, com os
+    produtos listados e o impacto combinado.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     severidade: str
     cor_severidade: str
-    sku_filho: str
-    gargalo: str
     acao: str
-    impacto_formatado: str
+    gargalo: str
+    itens: tuple[ItemAcaoCard, ...] = Field(default_factory=tuple)
+    impacto_combinado_formatado: str | None = None
 
 
 class CardViewModel(BaseModel):
@@ -38,7 +53,7 @@ class CardViewModel(BaseModel):
     gmv_formatado: str
     unidades_formatadas: str
     participacao_top3_formatada: str
-    recomendacoes: tuple[RecomendacaoCard, ...] = Field(default_factory=tuple)
+    acoes: tuple[AcaoCard, ...] = Field(default_factory=tuple)
 
 
 @runtime_checkable

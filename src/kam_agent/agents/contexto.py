@@ -74,6 +74,49 @@ class SkuNoContexto(BaseModel):
     impacto_formatado: str | None = None
 
 
+class ItemAcaoNoContexto(BaseModel):
+    """Um SKU dentro de uma ação agrupada (change 015, design D3)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    produto: str
+    sku: str
+    impacto_estimado: float | None = None
+    impacto_formatado: str | None = None
+
+
+class AcaoNoContexto(BaseModel):
+    """Uma ação do Top 3, com os SKUs que a compartilham (change 015).
+
+    A redação recebe a ação pronta, e não a lista de recomendações soltas: é o
+    que impede o modelo de repetir a mesma orientação uma vez por produto.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    acao: str
+    gargalo: str
+    quantidade: int
+    itens: tuple[ItemAcaoNoContexto, ...] = ()
+    impacto_combinado: float | None = None
+    impacto_combinado_formatado: str | None = None
+
+
+class AscensaoNoContexto(BaseModel):
+    """Oportunidade de ascensão de Curva B (change 015, design D5).
+
+    Sem impacto em reais de propósito: não existe fórmula para "quanto se ganha
+    subindo de curva", e o modelo não pode inventar um valor que o domínio
+    recusou a estimar.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    produto: str
+    sku: str
+    sinais: tuple[str, ...] = ()
+
+
 class GargaloNoContexto(BaseModel):
     """Um gargalo do plano proativo, achatado para a redação (change 013).
 
@@ -133,12 +176,28 @@ class ContextoRedacao(BaseModel):
     #: O gargalo escolhido pelo seller, com a estratégia completa. Preenchido
     #: só no turno de aprofundamento.
     plano_gargalo: GargaloNoContexto | None = None
+    #: Top 3 já agrupado por ação (change 015). Quando presente, a redação
+    #: apresenta a ação uma vez, e não uma vez por SKU.
+    acoes_agrupadas: tuple[AcaoNoContexto, ...] = ()
+    #: Oportunidades de ascensão de Curva B (change 015). Crescimento, não
+    #: gargalo — por isso campo próprio, e não mais uma entrada em
+    #: ``recomendacoes``.
+    ascensoes: tuple[AscensaoNoContexto, ...] = ()
+    #: Ocasião comercial ativa no contato proativo (change 015).
+    ocasiao_comercial: str | None = None
+    #: Produtos do seller com aderência à ocasião, já identificados por
+    #: ``Nome (SKU)`` (change 015). Só o que o cruzamento mediu: sem aderência,
+    #: a lista é vazia e a abertura não anuncia a data.
+    produtos_sazonais: tuple[str, ...] = ()
 
 
 __all__ = [
+    "AcaoNoContexto",
+    "AscensaoNoContexto",
     "ContextoRedacao",
     "GargaloNoContexto",
     "InterpretacaoMensagem",
+    "ItemAcaoNoContexto",
     "RedacaoResposta",
     "SkuNoContexto",
     "TurnoConversa",

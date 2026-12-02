@@ -199,10 +199,16 @@ class ResultadoGuardrailDetalhado(_ModeloBase):
 
 
 class Recomendacao(_ModeloBase):
-    """Recomendação acionável, candidata ao Top 3."""
+    """Recomendação acionável, candidata ao Top 3.
+
+    ``impacto_financeiro_estimado`` é opcional (change 015): o diagnóstico já
+    devolve impacto ausente quando o insumo não foi medido, e converter essa
+    ausência em ``0.0`` faria o card exibir ``R$ 0,00`` como se fosse uma
+    estimativa — exatamente o defeito que a 014 corrigiu no motor.
+    """
 
     tipo: TipoRecomendacao
-    impacto_financeiro_estimado: float
+    impacto_financeiro_estimado: float | None = None
     justificativa: str
     sku_pai: str
     sku_filho: str | None = None

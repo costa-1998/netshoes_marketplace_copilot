@@ -412,6 +412,69 @@ Severidade é função do indicador: cobertura ≤1 dia é `CRITICA`; win rate <
 ordena por `(-impacto, sku_pai, sku_filho, tipo)`. O desempate é
 lexicográfico, então a mesma entrada produz sempre o mesmo Top 3.
 
+Impacto não medido (`None`) ordena por último — antes, o `or 0.0` da conversão
+do diagnóstico em recomendação transformava "não medido" em "zero" e o item
+subia na fila como se não valesse nada (change 014/015).
+
+### 4.8 Agrupamento de ações idênticas (change 015)
+
+`domain/agrupamento.py` é **camada de apresentação**, aplicada depois do Top 3:
+`agrupar_recomendacoes` devolve de uma a três `AcaoAgrupada`. O limite de três
+é guardrail de negócio e não muda — agrupar é apresentar melhor o que já foi
+escolhido, nunca recomendar mais.
+
+- **A chave é o tipo de ação, não o gargalo.** Dois SKUs com
+  `AJUSTE_FRETE_PRAZO` vão juntos ainda que um seja gargalo logístico e o outro,
+  atrito de checkout rebaixado: o que o seller executa é a mesma coisa.
+- **Impacto combinado ausente quando algum item não tem impacto medido.**
+  Somar `None` como zero repetiria, numa camada nova, o defeito que a 014
+  corrigiu no motor.
+- **Severidade do grupo é a mais grave entre os itens** (`severidade_do_grupo`):
+  usar a do primeiro faria a ação parecer mais leve do que o pior caso.
+
+O texto determinístico emite **uma linha por ação**, e o card, **um bloco por
+ação** com a lista de produtos e o impacto combinado.
+
+### 4.9 Ascensão de Curva B (change 015)
+
+`domain/ascensao.py` responde a outra metade do diagnóstico: um SKU de **Curva
+B sem gargalo** que reúne sinais medidos de ascensão vira alavanca de
+crescimento. A regra é conservadora em dois sentidos:
+
+- **Dois de três sinais.** Crescimento percentual de navegação acima de
+  `ASCENSAO_CRESCIMENTO_MINIMO` (10%), participação na receita acima de
+  `ASCENSAO_PARTICIPACAO_MINIMA` (5%) ou gap percentual de preço até
+  `ASCENSAO_GAP_MAXIMO` (5%) frente ao vencedor. Um sinal só transformaria
+  qualquer SKU B saudável em "oportunidade"; os três deixariam a alavanca
+  quase invisível.
+- **Nenhum impacto em reais.** Não existe fórmula declarada para "quanto se
+  ganha subindo de curva"; estimar seria inventar — o mesmo raciocínio que a
+  014 aplicou ao impacto `R$ 0,00`.
+
+Ascensão **não ocupa vaga no Top 3**: SKU com gargalo classificado é excluído,
+e as oportunidades aparecem numa seção separada ("Oportunidades de
+crescimento"), ordenadas por receita. A variação de navegação é calculada **por
+SKU**, não da loja: usar o agregado atribuiria a um item o movimento de outro.
+
+### 4.10 Calendário comercial e produtos sazonais (change 015)
+
+`domain/calendario_comercial.py` responde duas perguntas, ambas determinísticas:
+
+- `ocasiao_para_data(data)` — tabela local, sem serviço externo: rotina semanal
+  (segunda-feira), 11/11, Dia do Consumidor, Natal, Dia das Mães e Dia dos Pais
+  (segundo domingo de maio e de agosto) e Black Friday (última sexta de
+  novembro, com janela de `JANELA_BLACK_FRIDAY_DIAS` = 7 dias antes e depois).
+  **Promocional vence rotina**: uma Black Friday que cai numa segunda é pico de
+  demanda, não cadência.
+- `produtos_sazonais(consolidados, ocasiao)` — cruzamento por categoria e nome
+  com `PALAVRAS_SAZONAIS`, sem acento, ordenado por receita e limitado a
+  `MAX_PRODUTOS_SAZONAIS` (3). Ocasião sem palavras-chave (rotina semanal,
+  11/11) não destaca produto: a cadência da semana não tem pico de categoria, e
+  sugerir um item qualquer seria aderência inventada.
+
+`resolver_ocasiao` faz a ocasião **informada** vencer a inferida — é o que
+permite ao operador do simulador testar Black Friday em junho.
+
 ---
 
 ## 5. Engenharia de prompts e guardrails de auditoria
@@ -451,9 +514,12 @@ rigor não: as seções de lentes, formatos e regras invioláveis (caixa preta,
 trava 1P) permanecem íntegras.
 
 `outreach_instructions.txt` governa a **abertura proativa**: mensagem curta
-(até 700 caracteres), no máximo três gargalos com produto e impacto resumido,
-sem o plano de ação detalhado, terminando obrigatoriamente no gancho de
-escolha. A auditoria dessa mensagem é própria (`auditar_contato_proativo` em
+(até 700 caracteres de corpo, sem contar a apresentação), no máximo três
+gargalos com produto em `Nome (SKU)` e impacto resumido, sem o plano de ação
+detalhado, terminando obrigatoriamente no gancho de escolha. A Nath se
+apresenta pelo nome e cargo na primeira linha (change 015), e a ocasião
+comercial, quando houver produto aderente, entra como gancho antes dos
+gargalos. A auditoria dessa mensagem é própria (`auditar_contato_proativo` em
 `agents/adk_outreach.py`): além de caixa preta e números, ela reprova texto
 longo e texto sem pergunta final, substituindo pelo fallback determinístico do
 plano.
@@ -486,6 +552,25 @@ card, no contexto do modelo nem no texto. No lugar delas:
 
 O card PNG exibe `RECEITA (GMV)`, `UNIDADES VENDIDAS` e `PARTICIPAÇÃO TOP 3`;
 `CONVERSÃO` e `RENTABILIDADE` saíram.
+
+### 5.3.2 Identidade do produto e ênfase (change 015)
+
+`apresentacao.identidade_produto(nome, sku)` é a forma única de citar produto —
+`Nome (SKU)`, `(SKU)` quando o nome falta, nunca o código nu. Ficha técnica,
+lista de catálogo, recomendações, contato proativo e card usam a **mesma**
+função: antes, três sítios escreviam o identificador de três maneiras.
+
+`apresentacao.enfatizar(texto)` marca `**...**` — o mesmo marcador que o
+simulador converte em `<strong>` (`whatsapp_simulator.html`, regex
+`\*\*([^*\n]+)\*\*`). Texto vazio não vira `****`, que apareceria como
+asteriscos soltos no balão.
+
+`frase_ajuste_percentual(delta, autorizado)` transforma o `delta_percentual` já
+auditado no percentual exato de ajuste ("reduza o preço em **7,5%** para
+igualar a oferta vencedora"). Três casos: delta positivo e ajuste autorizado
+emite a frase; delta zero diz que o preço já está alinhado; delta ausente ou
+ajuste não autorizado não emite nada. A frase descreve o **tamanho** do ajuste
+— quem autoriza o corte continua sendo o guardrail.
 
 ### 5.4 Fronteira numérica
 
@@ -578,11 +663,17 @@ Resposta (`RespostaChat`):
 seguinte mandando só ele (`_resolver_sessao` em `api/routes.py` cobre os quatro
 casos: chave+seller, só chave, só seller, nenhum).
 
-### 6.2.1 `POST /outreach` (change 013)
+### 6.2.1 `POST /outreach` (change 013, corpo opcional na 015)
 
-Headers: os mesmos do `/chat` — `X-Seller-Id` e, opcionalmente, `X-Sessao`. Não
-há corpo. A resolução de sessão é a **mesma** função do chat, então a recusa de
-sessão de outro seller vale igual.
+Headers: os mesmos do `/chat` — `X-Seller-Id` e, opcionalmente, `X-Sessao`. A
+resolução de sessão é a **mesma** função do chat, então a recusa de sessão de
+outro seller vale igual.
+
+Corpo (`RequisicaoOutreach`, opcional): `{"ocasiao": "black_friday"}`. Os
+valores aceitos são `rotina_semanal`, `data_dupla`, `dia_das_maes`,
+`dia_dos_pais`, `black_friday`, `natal` e `dia_do_consumidor`. Ausente, a
+ocasião é inferida pela data; fora do conjunto, a requisição é **rejeitada com
+422** e nenhum contato é iniciado. O `id_seller` continua vindo da sessão.
 
 Resposta (`RespostaOutreach`):
 
@@ -597,12 +688,15 @@ Resposta (`RespostaOutreach`):
      "sku": "206-0358-026-P", "nome_produto": "Conjunto Santos Infantil 3 Peças - P",
      "impacto_formatado": "R$ 6.309,20"}
   ],
-  "card_png_base64": null
+  "card_png_base64": null,
+  "ocasiao": "black_friday"
 }
 ```
 
-O plano completo (estratégias, guardrails, valores auditados) fica **na
-sessão**, não na resposta: quem continua a conversa pelo `POST /chat` com o
+`ocasiao` é aditiva (change 015) e informa a ocasião **efetivamente aplicada**,
+inclusive quando inferida pela data. O plano completo (estratégias, guardrails,
+valores auditados, ocasião e produtos sazonais) fica **na sessão**, não na
+resposta: quem continua a conversa pelo `POST /chat` com o
 `sessao_id` recebe o aprofundamento do gargalo escolhido.
 
 ### 6.3 `GET /health`
@@ -635,6 +729,11 @@ Desde a change 013 há o botão **"Contato proativo"**, ao lado de "Nova
 conversa": ele limpa a sessão, chama `POST /outreach` com o seller selecionado,
 exibe a mensagem da Nath na conversa e adota o `sessao_id` devolvido — é o que
 faz a resposta seguinte ("vamos focar no primeiro") encontrar o plano gravado.
+
+Desde a change 015 há também o seletor **"ocasião"**, com "automático (pela
+data)" como padrão. Escolhida uma ocasião, ela vai no corpo do `POST /outreach`;
+em automático o corpo é omitido e o serviço infere pela data. Os balões
+renderizam `**negrito**` como `<strong>`, que é o marcador que a redação usa.
 
 ---
 

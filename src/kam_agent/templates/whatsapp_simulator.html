@@ -74,6 +74,14 @@
     border: 1px solid var(--borda);
     border-radius: 6px;
   }
+  #ocasiao {
+    font: inherit;
+    padding: 4px 6px;
+    border: 1px solid var(--borda);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--texto);
+  }
   .sessao {
     display: flex;
     align-items: center;
@@ -313,6 +321,17 @@
     </div>
     <input id="seller-livre" type="text" inputmode="numeric" placeholder="outro id"
            aria-label="Identificador de seller livre">
+    <label for="ocasiao" title="Ocasião comercial do contato proativo">ocasião</label>
+    <select id="ocasiao" aria-label="Ocasião comercial do contato proativo">
+      <option value="">automático (pela data)</option>
+      <option value="rotina_semanal">rotina semanal</option>
+      <option value="data_dupla">11/11</option>
+      <option value="dia_das_maes">Dia das Mães</option>
+      <option value="dia_dos_pais">Dia dos Pais</option>
+      <option value="black_friday">Black Friday</option>
+      <option value="natal">Natal</option>
+      <option value="dia_do_consumidor">Dia do Consumidor</option>
+    </select>
     <div class="sessao">
       <span>sessão</span>
       <span id="sessao-id" title="identificador da sessão atual">—</span>
@@ -377,6 +396,7 @@
   // em vez de exibir uma tela vazia que continua um histórico invisível.
   var estado = { seller: null, sessao: null, ocupado: false };
   var botaoProativo = document.getElementById("contato-proativo");
+  var campoOcasiao = document.getElementById("ocasiao");
 
   // ---- texto não confiável: escapa tudo, depois aplica só ênfase e quebras ----
   function escapar(texto) {
@@ -390,7 +410,10 @@
 
   function formatar(texto) {
     var seguro = escapar(String(texto == null ? "" : texto));
-    seguro = seguro.replace(/\*([^*\n]+)\*/g, "<strong>$1</strong>");
+    // Negrito em asteriscos duplos (`**texto**`), o marcador que a redação usa
+    // desde a change 015. A regex antiga casava `**x**` pelo primeiro asterisco
+    // e deixava o segundo visível no balão.
+    seguro = seguro.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
     seguro = seguro.replace(/\n/g, "<br>");
     return seguro;
   }
@@ -517,6 +540,8 @@
 
   function reiniciarConversa() {
     estado.sessao = null;
+    // Ocasião volta ao automático (D6/015): nova conversa é novo disparo.
+    campoOcasiao.value = "";
     atualizarSessao();
     conversa.innerHTML = "";
     var p = document.createElement("p");
@@ -603,10 +628,15 @@
     mostrarDigitando();
 
     try {
-      var resposta = await fetch("/outreach", {
-        method: "POST",
-        headers: { "X-Seller-Id": estado.seller }
-      });
+      // Ocasião escolhida vai no corpo; em "automático" o corpo é omitido e o
+      // serviço infere pela data.
+      var ocasiao = campoOcasiao.value;
+      var opcoes = { method: "POST", headers: { "X-Seller-Id": estado.seller } };
+      if (ocasiao) {
+        opcoes.headers["Content-Type"] = "application/json";
+        opcoes.body = JSON.stringify({ ocasiao: ocasiao });
+      }
+      var resposta = await fetch("/outreach", opcoes);
       var corpo = await resposta.json().catch(function () { return {}; });
       if (!resposta.ok) {
         var detalhe = corpo && corpo.erro ? corpo.erro : ("HTTP " + resposta.status);

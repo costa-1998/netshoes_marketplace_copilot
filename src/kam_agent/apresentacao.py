@@ -47,6 +47,75 @@ def formatar_moeda(valor: float | None) -> str:
     return "R$ " + inteiro.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def identidade_produto(nome: str | None, sku: str | None) -> str:
+    """Identidade de produto no formato ``Nome (SKU)`` (design D1 da 015).
+
+    É a forma que o seller reconhece no WhatsApp e a única em que a busca por
+    nome e por código funciona ao mesmo tempo. Antes, três sítios escreviam o
+    identificador de três maneiras — e o card e o texto divergiam.
+
+    Sem nome, devolve ``(SKU)``: nunca o código nu, que era justamente o que o
+    seller não reconhecia.
+    """
+    nome_limpo = (nome or "").strip()
+    sku_limpo = (sku or "").strip()
+    if nome_limpo and sku_limpo:
+        return f"{nome_limpo} ({sku_limpo})"
+    if nome_limpo:
+        return nome_limpo
+    if sku_limpo:
+        return f"({sku_limpo})"
+    return "seu produto"
+
+
+def enfatizar(texto: str | None) -> str:
+    """Marca o texto em negrito, quando há texto (design D2 da 015).
+
+    O marcador é ``**...**``, o mesmo que o simulador renderiza. Texto vazio
+    não vira ``****``, que apareceria como asteriscos soltos no balão.
+    """
+    limpo = (texto or "").strip()
+    return f"**{limpo}**" if limpo else ""
+
+
+def frase_ajuste_percentual(delta: float | None, *, autorizado: bool = True) -> str | None:
+    """Frase do percentual exato de ajuste para igualar o vencedor (D4/015).
+
+    ``delta`` é o mesmo ``delta_percentual`` que o diagnóstico expõe: nenhum
+    cálculo novo, nenhuma régua nova. Três casos, e os três importam:
+
+    - delta positivo e ajuste autorizado → "reduza o preço em **7,5%** para
+      igualar a oferta vencedora";
+    - delta zero → alinhamento, e não "reduza 0,0%", que soaria a erro;
+    - delta ausente ou ajuste não autorizado → nenhuma frase de redução.
+
+    A frase descreve o **tamanho** do ajuste; quem autoriza o corte continua
+    sendo o guardrail.
+    """
+    if delta is None:
+        return None
+    pontos = delta * 100.0
+    if abs(pontos) < 0.05:
+        return "Seu preço já está alinhado com o vencedor."
+    if pontos < 0:
+        return None
+    if not autorizado:
+        return None
+    ajuste = enfatizar(formatar_percentual_curto(delta))
+    return f"Reduza o preço em {ajuste} para igualar a oferta vencedora."
+
+
+def formatar_percentual_curto(valor: float | None) -> str:
+    """Percentual com uma casa, para frases de ajuste (``7,5%``).
+
+    O percentual de exibição do card usa duas casas; numa frase de ação, a
+    segunda casa é ruído e alonga a mensagem de WhatsApp sem informar mais.
+    """
+    if valor is None:
+        return "—"
+    return f"{valor * 100:.1f}%".replace(".", ",")
+
+
 def formatar_percentual(valor: float | None) -> str:
     """Formata uma fração (0.0293) como percentual pt-BR (``2,93%``)."""
     if valor is None:
@@ -168,8 +237,12 @@ def ficha_tecnica(sku) -> str:
 
     Sem rentabilidade e sem status de estoque próprio (D3 da 014): são métricas
     internas da plataforma, e a ficha é material que o seller encaminha.
+
+    O título identifica o produto por nome e SKU (D1 da 015), e não só pelo
+    código — a ficha é o material que o seller reencaminha para o time dele.
     """
-    linhas = [f"Ficha técnica — {sku.nome or sku.sku}", f"SKU: {sku.sku}"]
+    identidade = identidade_produto(getattr(sku, "nome", None), sku.sku)
+    linhas = [f"Ficha técnica — {identidade}", f"SKU: {sku.sku}"]
     if getattr(sku, "categoria_curva", None):
         linhas.append(f"Curva: {sku.categoria_curva}")
     if getattr(sku, "preco_formatado", None):
@@ -194,6 +267,54 @@ def ficha_tecnica(sku) -> str:
 FICHA_INDISPONIVEL = (
     "Não encontrei esse produto no seu catálogo. Me passe o código do SKU que você quer analisar."
 )
+
+
+# --- Ação agrupada (change 015, design D3) ---------------------------------
+
+
+def frase_acao_agrupada(
+    acao,
+    nomes: dict[str, str] | None = None,
+) -> str:
+    """Uma linha de ação agrupada, com produtos, impactos e total (D3/015).
+
+    ``nomes`` mapeia identidade do SKU → nome do produto. Sem o nome, o item
+    aparece como ``(SKU)`` — a mesma regra de :func:`identidade_produto`, para
+    texto e card não divergirem.
+
+    O impacto combinado só entra quando todos os itens foram medidos: somar o
+    não medido como zero apresentaria um total que o dado não sustenta.
+    """
+    nomes = nomes or {}
+    rotulo = ROTULO_ACAO.get(
+        getattr(acao.tipo, "value", str(acao.tipo)),
+        getattr(acao.tipo, "value", str(acao.tipo)),
+    )
+    gargalo = ROTULO_GARGALO.get(
+        getattr(acao.gargalo_principal, "value", ""), "gargalo identificado"
+    )
+
+    produtos = " e ".join(
+        enfatizar(identidade_produto(nomes.get(item.identidade), item.identidade))
+        for item in acao.itens
+    )
+    individuos = "; ".join(
+        f"{identidade_produto(nomes.get(item.identidade), item.identidade)}: "
+        f"{enfatizar(formatar_moeda(item.impacto))}/mês"
+        if item.impacto is not None
+        else f"{identidade_produto(nomes.get(item.identidade), item.identidade)}: "
+        "impacto não estimado"
+        for item in acao.itens
+    )
+
+    linha = f"{rotulo} — {produtos} ({gargalo})."
+    if acao.quantidade > 1:
+        linha += f" Impacto individual: {individuos}."
+    if acao.impacto_combinado is not None:
+        prefixo = "Juntos" if acao.quantidade > 1 else "Impacto estimado"
+        linha += f" {prefixo}: {enfatizar(formatar_moeda(acao.impacto_combinado))}/mês."
+    return linha
+
 
 #: Nome neutro quando a origem não traz nome fantasia nem nome do seller.
 NOME_NEUTRO = "sua loja"

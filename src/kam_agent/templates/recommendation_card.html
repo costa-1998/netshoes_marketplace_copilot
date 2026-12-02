@@ -38,8 +38,21 @@
     border-left: 5px solid #98a2b3;
     box-shadow: 0 1px 2px rgba(16, 24, 40, .06);
   }
-  .rec .linha-topo { display: flex; justify-content: space-between; align-items: center; }
-  .rec .sku { font-size: 15px; font-weight: 700; }
+  .rec .linha-topo { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .rec .acao-titulo { font-size: 15px; font-weight: 700; }
+  .rec .itens { list-style: none; margin: 10px 0 0; padding: 0; }
+  .rec .item {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    padding: 6px 0;
+    border-bottom: 1px dashed #e4e7ec;
+    font-size: 14px;
+  }
+  .rec .item:last-child { border-bottom: none; }
+  .rec .produto { font-weight: 600; color: #1f2430; }
+  .rec .item-impacto { font-weight: 700; color: #067647; white-space: nowrap; }
   .badge {
     font-size: 11px;
     font-weight: 700;
@@ -80,16 +93,28 @@
 
   <div class="titulo-secao">Top recomendações</div>
 
-  {% if recomendacoes %}
-    {% for rec in recomendacoes %}
-    <div class="rec" style="border-left-color: {{ rec.cor_severidade }};">
+  {% if acoes %}
+    {% for acao in acoes %}
+    <div class="rec" style="border-left-color: {{ acao.cor_severidade }};">
       <div class="linha-topo">
-        <div class="sku">{{ rec.sku_filho }}</div>
-        <span class="badge" style="background: {{ rec.cor_severidade }};">{{ rec.severidade }}</span>
+        <div class="acao-titulo">{{ acao.acao }}</div>
+        <span class="badge" style="background: {{ acao.cor_severidade }};">{{ acao.severidade }}</span>
       </div>
-      <div class="gargalo">Gargalo: {{ rec.gargalo }}</div>
-      <div class="acao">Ação: {{ rec.acao }}</div>
-      <div class="impacto">Impacto estimado: {{ rec.impacto_formatado }}/mês</div>
+      <div class="gargalo">Gargalo: {{ acao.gargalo }}</div>
+      <ul class="itens">
+        {% for item in acao.itens %}
+        <li class="item">
+          <span class="produto">{{ item.produto }}</span>
+          <span class="item-impacto">{{ item.impacto_formatado }}/mês</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {# Só há o que somar a partir de dois itens: com um só, o impacto já
+         aparece na linha do produto, e repeti-lo como "combinado" sugeriria
+         uma agregação que não existe. #}
+      {% if acao.impacto_combinado_formatado and acao.itens|length > 1 %}
+      <div class="impacto">Impacto combinado: {{ acao.impacto_combinado_formatado }}/mês</div>
+      {% endif %}
     </div>
     {% endfor %}
   {% else %}
