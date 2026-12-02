@@ -33,6 +33,29 @@ class FunilNaoAvaliavel(ValueError):
     """O funil não tem etapas suficientes para calcular a queda."""
 
 
+def medido(valor: float | None, *, minimo: float = 0.0) -> bool:
+    """True quando ``valor`` é uma medição válida (design D1 da 014).
+
+    Nem todo zero é ausência: em **contagem** (estoque, cancelamentos, etapas do
+    funil) e em **diferença** (``delta_preco``, ``delta_prazo``, margem da
+    janela) zero é informação — "não vendeu", "preço igual ao vencedor".
+
+    Já em **preço**, **duração** (prazo, cobertura) e **receita** zero não é
+    medição: é campo que a origem não preencheu. Comparar preço com zero, ou
+    acusar ruptura a partir de cobertura zero, é inventar gargalo — e o
+    copiloto é auditado.
+
+    A distinção fica com quem chama, escolhendo ``minimo``: o padrão exige
+    valor positivo, que é o caso de preço, duração e receita.
+    """
+    return valor is not None and valor > minimo
+
+
+def valor_medido(valor: float | None, *, minimo: float = 0.0) -> float | None:
+    """O valor quando medido, senão ``None`` — para uso direto em cálculo."""
+    return valor if medido(valor, minimo=minimo) else None
+
+
 def _resultado(
     guardrail: str, resultado: ResultadoGuardrail, motivo: str
 ) -> ResultadoGuardrailDetalhado:
@@ -87,12 +110,36 @@ def avaliar_trava_1p(registro: PerformanceSKU) -> ResultadoGuardrailDetalhado:
 def avaliar_buybox_preco_vs_logistica(
     registro: PerformanceSKU,
 ) -> ResultadoGuardrailDetalhado:
-    """Priorização preço vs. logística na Buy Box (guardrail #3)."""
+    """Priorização preço vs. logística na Buy Box (guardrail #3).
+
+    Preço praticado e preço vencedor precisam ser **medições** (design D1 da
+    014): comparar com zero inventaria "preço acima do vencedor" a partir de
+    campo não preenchido.
+
+    O desvio de prazo também: sem ele, a regra não pode afirmar que o gargalo é
+    logístico. Antes, ``delta_prazo or 0.0`` transformava ausência em "sem
+    desvio" e a regra respondia com confiança que o dado não sustentava.
+    """
     if registro.buybox_win_rate is None:
         return _resultado(
             "buybox_preco_vs_logistica",
             ResultadoGuardrail.NAO_AVALIAVEL,
             "Taxa de vitória de Buy Box ausente.",
+        )
+    # Preço presente mas não positivo é campo não preenchido: comparar com zero
+    # inventaria "preço acima do vencedor". Preço ausente não invalida por si
+    # só — há origem que entrega apenas o desvio, e ele é medido abaixo.
+    if registro.preco_por is not None and not medido(registro.preco_por):
+        return _resultado(
+            "buybox_preco_vs_logistica",
+            ResultadoGuardrail.NAO_AVALIAVEL,
+            "Preço praticado não medido.",
+        )
+    if registro.winner_avg_price is not None and not medido(registro.winner_avg_price):
+        return _resultado(
+            "buybox_preco_vs_logistica",
+            ResultadoGuardrail.NAO_AVALIAVEL,
+            "Preço de referência vencedor não medido.",
         )
     if registro.delta_preco is None:
         return _resultado(
@@ -107,8 +154,16 @@ def avaliar_buybox_preco_vs_logistica(
             f"Preço {registro.delta_preco:.2f} acima do vencedor: redução permitida.",
         )
     if registro.buybox_win_rate < BUYBOX_WIN_RATE_MINIMO:
-        delta_prazo = registro.delta_prazo or 0.0
-        if delta_prazo > 0:
+        # ``delta_prazo`` é diferença: zero é medição ("prazo igual"), ``None``
+        # é ausência — e ausência não vira "sem desvio".
+        if registro.delta_prazo is None:
+            return _resultado(
+                "buybox_preco_vs_logistica",
+                ResultadoGuardrail.NAO_AVALIAVEL,
+                "Desvio de prazo ausente com preço competitivo: não é possível "
+                "atribuir o gargalo à logística.",
+            )
+        if registro.delta_prazo > 0:
             return _resultado(
                 "buybox_preco_vs_logistica",
                 ResultadoGuardrail.BLOQUEADO,
@@ -141,7 +196,9 @@ def avaliar_ruptura_curva_a(registro: PerformanceSKU) -> ResultadoGuardrailDetal
             ResultadoGuardrail.APROVADO,
             f"SKU de Curva {registro.categoria_curva.upper()}: regra não se aplica.",
         )
-    if registro.cobertura is None:
+    # Cobertura é duração: zero não é "ruptura iminente medida", é campo não
+    # preenchido. Acusar ruptura a partir dele inventaria o gargalo (D1/014).
+    if not medido(registro.cobertura):
         return _resultado(
             "ruptura_curva_a",
             ResultadoGuardrail.NAO_AVALIAVEL,
@@ -203,6 +260,15 @@ def calcular_queda_maxima_checkout(registro: PerformanceSKU) -> tuple[float, str
             raise FunilNaoAvaliavel(f"Etapa '{campo_anterior}' ou '{campo_atual}' ausente.")
         if anterior <= 0:
             raise FunilNaoAvaliavel(f"Etapa '{campo_anterior}' sem volume para calcular conversão.")
+        # Etapa de destino negativa não é contagem: é dado corrompido, e a
+        # queda calculada sobre ela seria maior que 100% por artefato.
+        if atual < 0:
+            raise FunilNaoAvaliavel(f"Etapa '{campo_atual}' com volume negativo.")
+        # Destino zero é queda total — a maior possível. As transições seguintes
+        # não têm denominador (a etapa anterior zerou), então a medição para
+        # aqui: nada à frente superaria 100% de queda.
+        if atual == 0:
+            return 1.0, etapa_atual.value
         queda = (anterior - atual) / anterior
         if queda > queda_maxima:
             queda_maxima = queda
@@ -269,9 +335,16 @@ def diagnosticar_cancelamento(registro: PerformanceSKU) -> ResultadoGuardrailDet
 def classificar_gargalo(registro: PerformanceSKU) -> TipoGargalo:
     """Gargalo dominante do registro, na ordem de prioridade da constituição.
 
-    A presença de 1P **não** suprime o gargalo real: um SKU com 1P ativo e
-    prazo pior tem gargalo logístico, e a trava 1P apenas impede a
-    recomendação de preço (guardrail, não diagnóstico).
+    A presença de 1P **não** suprime o gargalo real e **não** é gargalo (design
+    D2 da 014): ela é trava da ação de preço, resolvida em
+    :func:`avaliar_trava_1p` e em :func:`guardrails_da_acao`. Classificá-la
+    como gargalo tinha três efeitos ruins — vazava a operação interna ao seller,
+    não tinha fórmula de impacto (``KeyError`` no motor de diagnóstico) e
+    contrariava a spec, que a descreve como trava, não como diagnóstico.
+
+    Gargalo só é apontado a partir de insumo medido (D1/014): a Buy Box decide
+    com preço, referência e desvio de prazo medidos, e o preço acima do
+    vencedor é lido do próprio preço praticado — não de ``delta_preco or 0``.
     """
     if not registro.exige_sku_filho:
         return TipoGargalo.NAO_AVALIAVEL
@@ -282,7 +355,7 @@ def classificar_gargalo(registro: PerformanceSKU) -> TipoGargalo:
     buybox = avaliar_buybox_preco_vs_logistica(registro)
     if buybox.resultado is ResultadoGuardrail.BLOQUEADO:
         return TipoGargalo.LOGISTICA_PRAZO_FRETE
-    if buybox.resultado is ResultadoGuardrail.APROVADO and (registro.delta_preco or 0) > 0:
+    if buybox.resultado is ResultadoGuardrail.APROVADO and preco_acima_do_vencedor(registro):
         return TipoGargalo.PRECO_ACIMA_CONCORRENTE
 
     if diagnosticar_cancelamento(registro).resultado is ResultadoGuardrail.BLOQUEADO:
@@ -291,10 +364,38 @@ def classificar_gargalo(registro: PerformanceSKU) -> TipoGargalo:
     if diagnosticar_funil(registro).resultado is ResultadoGuardrail.BLOQUEADO:
         return TipoGargalo.ATRITO_CHECKOUT
 
-    if registro.tem_1p:
-        return TipoGargalo.TRAVA_1P
-
     return TipoGargalo.NENHUM
+
+
+def preco_acima_do_vencedor(registro: PerformanceSKU) -> bool:
+    """True quando o preço praticado supera o vencedor (D1/014).
+
+    Prefere os dois preços medidos, porque a unidade é inequívoca: ``delta_preco``
+    é diferença em reais na fixture e percentual na view. Quando um dos preços
+    não veio, recai no desvio — que é diferença, e o sinal vale nas duas
+    unidades —, mas nunca quando o desvio é ausente.
+    """
+    praticado = valor_medido(registro.preco_por)
+    vencedor = valor_medido(registro.winner_avg_price)
+    if praticado is not None and vencedor is not None:
+        return praticado > vencedor
+    return registro.delta_preco is not None and registro.delta_preco > 0
+
+
+def delta_percentual(praticado: float | None, referencia: float | None) -> float | None:
+    """Diferença relativa frente à referência, em fração (D4/014).
+
+    ``(praticado - referencia) / referencia`` — ``0.085`` significa 8,5% acima
+    do vencedor. Devolve ``None`` quando qualquer um dos dois não é medição:
+    percentual calculado sobre campo não preenchido seria pior que percentual
+    nenhum. Referência igual ao praticado devolve ``0.0``, e não ``None``: a
+    igualdade é informação.
+    """
+    praticado_medido = valor_medido(praticado)
+    referencia_medida = valor_medido(referencia)
+    if praticado_medido is None or referencia_medida is None:
+        return None
+    return (praticado_medido - referencia_medida) / referencia_medida
 
 
 def avaliar_todos(registro: PerformanceSKU) -> tuple[ResultadoGuardrailDetalhado, ...]:

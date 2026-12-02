@@ -26,7 +26,10 @@ from kam_agent.domain.guardrails import (
     avaliar_trava_1p,
     calcular_queda_maxima_checkout,
     classificar_gargalo,
+    delta_percentual,
     guardrails_da_acao,
+    medido,
+    valor_medido,
 )
 from kam_agent.domain.models import (
     PerformanceSKU,
@@ -54,6 +57,13 @@ class DiagnosticoSKU:
     impacto_mensal_estimado: float | None
     motivo: str
     guardrails: tuple[ResultadoGuardrailDetalhado, ...] = ()
+    #: Delta percentual do preço frente ao vencedor da Buy Box (D4 da 014).
+    #: ``0.085`` = 8,5% acima. Ausente quando algum dos preços não é medição.
+    delta_percentual_preco: float | None = None
+    #: Delta percentual do prazo frente ao vencedor da Buy Box (D4 da 014).
+    delta_percentual_prazo: float | None = None
+    #: Participação percentual do SKU na receita da janela do seller (D4/014).
+    participacao_receita: float | None = None
 
     @property
     def avaliado(self) -> bool:
@@ -72,7 +82,13 @@ _RECOMENDACAO_POR_GARGALO: dict[TipoGargalo, TipoRecomendacao] = {
 
 
 def _receita_diaria_media(consolidado: SkuFilhoConsolidado) -> float | None:
-    receita = consolidado.receita_faturada
+    """Receita média diária, ausente quando a receita não é medição (D1/014).
+
+    Receita zero na janela significa que o SKU não faturou — e um impacto
+    calculado sobre ela seria ``R$ 0,00`` apresentado como estimativa, que é
+    pior que impacto nenhum.
+    """
+    receita = valor_medido(consolidado.receita_faturada)
     dias = consolidado.dias_na_janela
     if receita is None or dias <= 0:
         return None
@@ -82,26 +98,36 @@ def _receita_diaria_media(consolidado: SkuFilhoConsolidado) -> float | None:
 def _impacto_ruptura(consolidado: SkuFilhoConsolidado) -> float | None:
     """Perda direta dos dias descobertos — sem mensalizar (D4)."""
     diaria = _receita_diaria_media(consolidado)
-    if diaria is None or consolidado.cobertura is None:
+    cobertura = valor_medido(consolidado.cobertura)
+    if diaria is None or cobertura is None:
         return None
-    dias_descobertos = max(0.0, COBERTURA_MINIMA_CURVA_A - consolidado.cobertura)
+    dias_descobertos = max(0.0, COBERTURA_MINIMA_CURVA_A - cobertura)
     return diaria * dias_descobertos
 
 
 def _impacto_logistica(consolidado: SkuFilhoConsolidado) -> float | None:
     diaria = _receita_diaria_media(consolidado)
-    if diaria is None or consolidado.buybox_win_rate is None:
+    win_rate = consolidado.buybox_win_rate
+    # ``buybox_win_rate`` é taxa: zero é medição ("nunca venceu"), e o impacto
+    # máximo é legítimo. Só a ausência impede o cálculo.
+    if diaria is None or win_rate is None:
         return None
-    gap = 1.0 - consolidado.buybox_win_rate
+    gap = 1.0 - win_rate
     return diaria * DIAS_POR_MES * gap * GANHO_RECUPERACAO_BUYBOX
 
 
 def _impacto_cancelamento(consolidado: SkuFilhoConsolidado) -> float | None:
+    """Perda mensalizada do excedente de cancelamento sobre o limite."""
     diaria = _receita_diaria_media(consolidado)
     taxa = consolidado.taxa_cancelamento
     if diaria is None or taxa is None:
         return None
-    return diaria * DIAS_POR_MES * (taxa - TAXA_CANCELAMENTO_LIMITE)
+    # Gargalo de cancelamento só é apontado acima do limite; abaixo dele o
+    # excedente seria negativo e o "impacto" seria uma receita imaginária.
+    excedente = taxa - TAXA_CANCELAMENTO_LIMITE
+    if excedente <= 0:
+        return None
+    return diaria * DIAS_POR_MES * excedente
 
 
 def _impacto_atrito(consolidado: SkuFilhoConsolidado) -> float | None:
@@ -142,7 +168,7 @@ FUNCOES_IMPACTO: dict[TipoGargalo, Callable[[SkuFilhoConsolidado], float | None]
 
 
 def _severidade_ruptura(consolidado: SkuFilhoConsolidado) -> Severidade:
-    cobertura = consolidado.cobertura
+    cobertura = valor_medido(consolidado.cobertura)
     if cobertura is None:
         return Severidade.NAO_AVALIAVEL
     if cobertura <= 1.0:
@@ -189,12 +215,19 @@ def _severidade_atrito(consolidado: SkuFilhoConsolidado) -> Severidade:
 
 
 def _severidade_preco(consolidado: SkuFilhoConsolidado) -> Severidade:
-    delta = consolidado.delta_preco
+    """Severidade pelo delta percentual frente ao vencedor (D4/014).
+
+    Antes usava ``delta_preco`` bruto, cuja unidade muda com a origem — reais na
+    fixture, percentual na view. O delta percentual é derivado dos dois preços
+    medidos e tem a mesma leitura em qualquer origem.
+    """
+    delta = delta_percentual(consolidado.preco_por, consolidado.winner_avg_price)
     if delta is None:
         return Severidade.NAO_AVALIAVEL
-    if delta >= 20.0:
+    pontos = delta * 100.0
+    if pontos >= 20.0:
         return Severidade.CRITICA
-    if delta >= 10.0:
+    if pontos >= 10.0:
         return Severidade.ALTA
     return Severidade.MEDIA
 
@@ -226,14 +259,57 @@ def _acao_permitida(registro: PerformanceSKU, gargalo: TipoGargalo) -> TipoRecom
 
 
 def _curva_a_sem_cobertura(consolidado: SkuFilhoConsolidado) -> bool:
-    """True quando a curva é A mas a cobertura não foi medida."""
+    """True quando a curva é A mas a cobertura não foi medida.
+
+    ``medido`` cobre zero e negativo além de ``None`` (D1/014): cobertura zero
+    não é "ruptura medida", é campo que a origem não preencheu — e um SKU de
+    Curva A nessa condição é indecidível, não saudável.
+    """
     curva = consolidado.categoria_curva
-    return curva is not None and curva.upper() == "A" and consolidado.cobertura is None
+    return curva is not None and curva.upper() == "A" and not medido(consolidado.cobertura)
 
 
-def diagnosticar_sku(consolidado: SkuFilhoConsolidado) -> DiagnosticoSKU:
-    """Produz o diagnóstico de um SKU consolidado."""
+def _participacao_na_receita(
+    consolidado: SkuFilhoConsolidado,
+    receita_total: float | None,
+) -> float | None:
+    """Participação do SKU na receita da janela do seller (D4/014)."""
+    receita = valor_medido(consolidado.receita_faturada)
+    total = valor_medido(receita_total)
+    if receita is None or total is None:
+        return None
+    return receita / total
+
+
+def _percentuais(consolidado: SkuFilhoConsolidado, receita_total: float | None) -> dict:
+    """Campos percentuais que acompanham todo diagnóstico (D4/014).
+
+    Todos derivados de valores medidos: percentual sobre campo não preenchido
+    seria pior que percentual nenhum, porque teria cara de auditado.
+    """
+    return {
+        "delta_percentual_preco": delta_percentual(
+            consolidado.preco_por, consolidado.winner_avg_price
+        ),
+        "delta_percentual_prazo": delta_percentual(
+            consolidado.prazo_medio_envio, consolidado.winner_avg_prazo
+        ),
+        "participacao_receita": _participacao_na_receita(consolidado, receita_total),
+    }
+
+
+def diagnosticar_sku(
+    consolidado: SkuFilhoConsolidado,
+    receita_total: float | None = None,
+) -> DiagnosticoSKU:
+    """Produz o diagnóstico de um SKU consolidado.
+
+    ``receita_total`` é a receita faturada do seller na janela, usada para a
+    participação do SKU no faturamento (D4/014). Sem ela, a participação é
+    ausente — nunca estimada.
+    """
     registro = PerformanceSKU.de_consolidado(consolidado)
+    percentuais = _percentuais(consolidado, receita_total)
 
     if not consolidado.exige_sku_filho:
         return DiagnosticoSKU(
@@ -245,6 +321,7 @@ def diagnosticar_sku(consolidado: SkuFilhoConsolidado) -> DiagnosticoSKU:
             impacto_mensal_estimado=None,
             motivo="Registro de granularidade 'sku_pai': análise exige SKU filho.",
             guardrails=(avaliar_trava_1p(registro),),
+            **percentuais,
         )
 
     # Curva A sem cobertura é indecidível: a proteção de ruptura não pode ser
@@ -260,6 +337,7 @@ def diagnosticar_sku(consolidado: SkuFilhoConsolidado) -> DiagnosticoSKU:
             impacto_mensal_estimado=None,
             motivo="Cobertura de estoque ausente para SKU de Curva A.",
             guardrails=(avaliar_ruptura_curva_a(registro),),
+            **percentuais,
         )
 
     gargalo = classificar_gargalo(registro)
@@ -274,6 +352,7 @@ def diagnosticar_sku(consolidado: SkuFilhoConsolidado) -> DiagnosticoSKU:
             impacto_mensal_estimado=0.0,
             motivo="Nenhum gargalo identificado no SKU filho.",
             guardrails=guardrails_da_acao(registro, TipoRecomendacao.NENHUMA),
+            **percentuais,
         )
 
     if gargalo is TipoGargalo.NAO_AVALIAVEL:
@@ -286,6 +365,7 @@ def diagnosticar_sku(consolidado: SkuFilhoConsolidado) -> DiagnosticoSKU:
             impacto_mensal_estimado=None,
             motivo="Insumo obrigatório ausente para decidir o gargalo.",
             guardrails=(),
+            **percentuais,
         )
 
     severidade = _FUNCOES_SEVERIDADE[gargalo](consolidado)
@@ -302,6 +382,7 @@ def diagnosticar_sku(consolidado: SkuFilhoConsolidado) -> DiagnosticoSKU:
             impacto_mensal_estimado=None,
             motivo=f"Insumo de severidade ausente para o gargalo '{gargalo.value}'.",
             guardrails=guardrails_da_acao(registro, acao),
+            **percentuais,
         )
 
     motivo = (
@@ -317,6 +398,7 @@ def diagnosticar_sku(consolidado: SkuFilhoConsolidado) -> DiagnosticoSKU:
         impacto_mensal_estimado=impacto,
         motivo=motivo,
         guardrails=guardrails_da_acao(registro, acao),
+        **percentuais,
     )
 
 
@@ -327,8 +409,14 @@ def diagnosticar_catalogo(
 
     Ordena por impacto decrescente (ausente por último), depois ``sku_pai`` e
     ``sku_filho`` — estável entre execuções.
+
+    A receita total da janela é a do conjunto recebido, e é ela que dá a
+    participação de cada SKU no faturamento (D4/014). Receita não positiva
+    deixa a participação ausente em todos — nenhuma divisão por zero.
     """
-    diagnosticos = [diagnosticar_sku(c) for c in consolidados]
+    consolidados = tuple(consolidados)
+    receita_total = sum(c.receita_faturada or 0.0 for c in consolidados)
+    diagnosticos = [diagnosticar_sku(c, receita_total=receita_total) for c in consolidados]
     return tuple(
         sorted(
             diagnosticos,

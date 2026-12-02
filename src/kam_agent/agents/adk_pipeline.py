@@ -50,9 +50,6 @@ from kam_agent.agents.contexto import (
 )
 from kam_agent.agents.graph import (
     FERRAMENTAS_CONHECIDAS,
-    INTENCAO_CATALOGO,
-    INTENCAO_CONVERSA,
-    INTENCAO_FICHA,
     _contexto_redacao,
     _skus_auditados,
     _texto_deterministico,
@@ -354,14 +351,10 @@ def auditar_redacao(ctx: Any, resposta: LlmResponse) -> LlmResponse | None:
         )
         return _substituir(fallback)
 
-    # Nota 1P só faz sentido em diagnóstico/preço/estoque/funil.
-    if estado.get("especialista") in (INTENCAO_CATALOGO, INTENCAO_FICHA, INTENCAO_CONVERSA):
-        return None
-    from kam_agent.agents.graph import _nota_1p
-
-    nota = _nota_1p(estado.get("registros") or ())
-    if nota:
-        return _substituir(texto + nota)
+    # Sem nota de trava: a presença de estoque próprio é interna e não compõe
+    # texto ao seller (design D2 da 014). Antes havia aqui um anexo explicando
+    # quais SKUs não recebiam recomendação de preço — era exatamente a menção
+    # que a change remove.
     return None
 
 

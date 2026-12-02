@@ -169,18 +169,78 @@ _TERMOS_INTERNOS: frozenset[str] = frozenset(
     }
 )
 
+#: Métricas internas da plataforma e a operação de estoque próprio (change 014).
+#:
+#: São números e termos que a Netshoes usa para decidir — não indicadores que o
+#: seller contratou para ver. A redação orienta a mesma ação sem eles: delta
+#: percentual frente ao vencedor, variação percentual de navegação e
+#: participação na receita.
+#:
+#: Correspondência por palavra inteira e sem acento, de modo que "margem" e
+#: "margens" casem mas "marginal" não.
+_TERMOS_PROIBIDOS: frozenset[str] = frozenset(
+    {
+        "rentabilidade",
+        "margem",
+        "margens",
+        "comissao",
+        "take",
+        "cvr",
+        "conversao",
+        "visitas",
+        "sessoes",
+        "canibalizacao",
+    }
+)
+
+#: Expressões proibidas que não são palavra única e precisam de busca no texto
+#: normalizado: a operação interna de estoque próprio e a disputa de Buy Box
+#: contra a própria Netshoes (design D2 da 014).
+_EXPRESSOES_PROIBIDAS: tuple[str, ...] = (
+    "estoque 1p",
+    "1p ativo",
+    "estoque proprio",
+    "propria netshoes",
+    "proprio marketplace",
+)
+
 #: Bloco de código em markdown — sinal de resposta fora do papel consultivo.
 _PADRAO_BLOCO_CODIGO = re.compile(r"```|`[^`\n]+`")
 _PADRAO_PALAVRA = re.compile(r"[A-Za-zÀ-ÿ_]+")
+#: ``1p``/``1P``: o extrator de palavras descarta dígito, então o termo precisa
+#: de padrão próprio — e "1P" isolado é justamente o que vaza ao seller.
+_PADRAO_UM_P = re.compile(r"\b1\s*[pP]\b")
+
+
+def _sem_acento(texto: str) -> str:
+    """Texto em minúsculas e sem acento, para casar termos e expressões."""
+    import unicodedata
+
+    decomposto = unicodedata.normalize("NFD", texto or "")
+    return "".join(c for c in decomposto if unicodedata.category(c) != "Mn").lower()
 
 
 def termos_internos_na_redacao(texto: str) -> tuple[str, ...]:
-    """Termos internos presentes no texto, para auditoria do motivo."""
+    """Termos internos presentes no texto, para auditoria do motivo.
+
+    Cobre três famílias: vocabulário de arquitetura (change 010), métricas
+    internas da plataforma e a operação de estoque próprio (change 014).
+    """
     encontrados: list[str] = []
     for palavra in _PADRAO_PALAVRA.findall(texto or ""):
-        normalizada = palavra.lower()
-        if normalizada in _TERMOS_INTERNOS:
+        # Sem acento: "sessões" e "canibalização" precisam casar com os termos
+        # da lista, e o texto do seller vem acentuado.
+        normalizada = _sem_acento(palavra)
+        if normalizada in _TERMOS_INTERNOS or normalizada in _TERMOS_PROIBIDOS:
             encontrados.append(normalizada)
+
+    normalizado = _sem_acento(texto)
+    for expressao in _EXPRESSOES_PROIBIDAS:
+        if expressao in normalizado:
+            encontrados.append(expressao)
+    if _PADRAO_UM_P.search(texto or ""):
+        encontrados.append("1p")
+
     return tuple(encontrados)
 
 

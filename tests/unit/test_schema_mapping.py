@@ -111,3 +111,75 @@ def test_bigquery_preserva_semantica_de_zero_por_coluna() -> None:
     convertidos = converter_registro({"receita_faturada": "0", "preco_1p": ""}, "bigquery")
     assert convertidos["receita_faturada"] == 0.0
     assert convertidos["preco_1p"] is None
+
+
+# --- Equivalência de zero como ausência entre origens (change 014) ----------
+
+
+#: A mesma linha lógica escrita nos dois vocabulários: preço, prazo e cobertura
+#: zerados; estoque, cancelamento e etapa do funil zerados.
+_LINHA_ZERADA = {
+    "fixture": {
+        "preco_por": "0",
+        "prazo_medio_envio": "0",
+        "cobertura": "0",
+        "winner_avg_price": "0",
+        "winner_avg_prazo": "0",
+        "estoque": "0",
+        "cancelamentos": "0",
+        "adicao_ao_carrinho": "0",
+    },
+    "view": {
+        "preco_por_fim_dia": "0",
+        "prazo_visto_pond_fim_dia": "0",
+        "faixa_de_cobertura_fim_dia": "0",
+        "menor_preco_por_sku_dia": "0",
+        "menor_prazo_visto_sku_dia": "0",
+        "qtd_estoque_total_fim_dia": "0",
+        "cancelamentos": "0",
+        "adicao_ao_carrinho": "0",
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "campo",
+    ["preco_por", "prazo_medio_envio", "cobertura", "winner_avg_price", "winner_avg_prazo"],
+)
+def test_zero_vira_ausencia_em_preco_prazo_cobertura_nas_tres_origens(campo: str) -> None:
+    """A mesma linha lógica zerada produz o mesmo campo ausente em fixture e view."""
+    for origem in ("fixture", "bigquery", "view"):
+        colunas = _LINHA_ZERADA["fixture" if origem != "view" else "view"]
+        assert converter_registro(colunas, origem)[campo] is None, (origem, campo)
+
+
+@pytest.mark.parametrize("origem", ["fixture", "bigquery", "view"])
+def test_zero_de_contagem_permanece_zero_nas_tres_origens(origem: str) -> None:
+    """Contagem zerada é informação: não pode virar ausência em nenhuma origem."""
+    colunas = _LINHA_ZERADA["fixture" if origem != "view" else "view"]
+    assert converter_registro(colunas, origem)["estoque"] == 0.0
+
+
+@pytest.mark.parametrize("campo", ["cancelamentos", "adicao_ao_carrinho"])
+@pytest.mark.parametrize("origem", ["fixture", "bigquery"])
+def test_zero_de_etapa_e_cancelamento_permanece_zero(campo: str, origem: str) -> None:
+    """Cancelamento e etapa do funil só existem na fixture; zero continua zero."""
+    assert converter_registro(_LINHA_ZERADA["fixture"], origem)[campo] == 0.0
+
+
+def test_derivacao_da_view_aplica_zero_como_ausencia() -> None:
+    """O preço vencedor derivado da view herda a regra de zero."""
+    assert converter_registro({"menor_preco_por_sku_dia": "0"}, "view")["winner_avg_price"] is None
+    assert converter_registro({"menor_preco_por_sku_dia": "349.9"}, "view")[
+        "winner_avg_price"
+    ] == pytest.approx(349.9)
+
+
+def test_bigquery_herda_zero_e_ausencia_da_fixture() -> None:
+    """A tabela de bigquery é derivada da fixture: a flag não pode divergir."""
+    por_campo = {
+        e.campo: e.zero_e_ausencia for e in entradas_por_origem("bigquery") if e.coluna is not None
+    }
+    fixture = {e.campo: e.zero_e_ausencia for e in entradas_por_origem("fixture")}
+    for campo, flag in fixture.items():
+        assert por_campo[campo] == flag, campo

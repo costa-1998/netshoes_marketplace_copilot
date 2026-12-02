@@ -116,8 +116,7 @@ def _redigir_catalogo(contexto: ContextoRedacao) -> str:
         nome = sku.nome or sku.sku
         receita = sku.gmv_formatado or ""
         estoque = f", estoque {int(sku.estoque)} un." if sku.estoque is not None else ""
-        selo_1p = " (estoque 1P ativo)" if sku.tem_1p else ""
-        linhas.append(f"{posicao}. {nome} — SKU {sku.sku}: {receita}{estoque}{selo_1p}")
+        linhas.append(f"{posicao}. {nome} — SKU {sku.sku}: {receita}{estoque}")
     return "\n".join(linhas)
 
 

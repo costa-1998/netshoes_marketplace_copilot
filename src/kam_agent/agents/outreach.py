@@ -126,16 +126,14 @@ def _diagnostico_do_seller(
 def _kpis_do_plano(consolidados: tuple) -> dict[str, float]:
     """KPIs agregados da janela, na precisão de exibição do contexto."""
     from kam_agent.apresentacao import (
-        conversao_agregada,
         gmv_agregado,
-        rentabilidade_agregada,
+        unidades_agregadas,
     )
 
     agregados: dict[str, float] = {}
     for nome, valor in (
         ("gmv", gmv_agregado(consolidados)),
-        ("conversao", conversao_agregada(consolidados)),
-        ("rentabilidade", rentabilidade_agregada(consolidados)),
+        ("unidades", unidades_agregadas(consolidados)),
     ):
         if valor is not None:
             agregados[nome] = round(valor, 4)

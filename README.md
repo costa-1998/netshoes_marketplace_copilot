@@ -209,7 +209,8 @@ indisponível quando o backend remoto não pode ser inicializado — por exemplo
 
 Com `RENDERER_BACKEND=playwright` e Chromium presente, o `POST /chat` inclui
 `card_png_base64` (PNG em base64) quando há recomendações. Sem recomendações, ou com o
-renderer `mock`, o campo é `null`.
+renderer `mock`, o campo é `null`. O card exibe receita (GMV), unidades vendidas e a
+participação do Top 3 na receita — nunca conversão, rentabilidade, margem ou comissão.
 
 ## Sessão: memória do processo ou Firestore
 
@@ -309,8 +310,19 @@ for d in diagnosticar_catalogo_do_seller(porta, {'id_seller': '10024'}, date(202
   snapshot da janela.
 - `domain/diagnostic_engine.py` — `diagnosticar_catalogo` transforma cada SKU consolidado em
   gargalo, severidade, ação e **impacto mensal em R$/30 dias** com fórmula declarada por
-  gargalo. A simulação de preço (`domain/price_simulation.py`) calcula o preço-piso que
-  sustenta `rentabilidade > 0.05` e bloqueia redução com 1P ativo ou ruptura de Curva A.
+  gargalo, além do **delta percentual** frente ao vencedor da Buy Box e da **participação do
+  SKU na receita**. A simulação de preço (`domain/price_simulation.py`) calcula o preço-piso
+  que sustenta a rentabilidade mínima e bloqueia redução com estoque próprio ativo ou ruptura
+  de Curva A.
+- **Zero e nulo não são medição** (change 014) — em preço, prazo, cobertura e receita, valor
+  ausente, zero ou negativo é dado não preenchido e a regra resulta em *não avaliável*. Em
+  contagem (estoque, cancelamentos, funil) e em diferença (desvio de preço e de prazo), zero
+  continua sendo informação.
+- **Sigilo das métricas da plataforma** — rentabilidade, margem, comissão, conversão e volume
+  absoluto de navegação orientam a decisão e não aparecem no card, no contexto do modelo nem
+  no texto. A orientação usa delta percentual, variação percentual e participação na receita.
+  O estoque próprio da Netshoes trava a ação de preço em silêncio: a razão nunca é explicada
+  ao seller.
 
 ## Qualidade
 

@@ -18,8 +18,8 @@ def _view_model() -> CardViewModel:
         nome_seller="Mary Jane Calçados",
         reputacao="4.8",
         gmv_formatado="R$ 12.345,67",
-        conversao_formatada="2,50%",
-        rentabilidade_formatada="18,20%",
+        unidades_formatadas="1.204",
+        participacao_top3_formatada="32,00%",
         recomendacoes=(
             RecomendacaoCard(
                 severidade="CRITICA",

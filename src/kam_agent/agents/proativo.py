@@ -112,6 +112,9 @@ def _serializar_diagnostico(diagnostico: DiagnosticoSKU) -> dict[str, Any]:
         "acao_recomendada": diagnostico.acao_recomendada.value,
         "impacto_mensal_estimado": diagnostico.impacto_mensal_estimado,
         "motivo": diagnostico.motivo,
+        "delta_percentual_preco": diagnostico.delta_percentual_preco,
+        "delta_percentual_prazo": diagnostico.delta_percentual_prazo,
+        "participacao_receita": diagnostico.participacao_receita,
         "guardrails": [_serializar_guardrail(g) for g in diagnostico.guardrails],
     }
 
@@ -156,7 +159,13 @@ def _estrategia(
                 f"Você vence a Buy Box em {formatar_percentual(consolidado.buybox_win_rate)} "
                 "das disputas."
             )
+        delta_prazo = diagnostico.delta_percentual_prazo
+        if delta_prazo is not None:
+            linhas.append(_frase_delta(delta_prazo, "o prazo vencedor"))
     elif gargalo is TipoGargalo.PRECO_ACIMA_CONCORRENTE:
+        delta_preco = diagnostico.delta_percentual_preco
+        if delta_preco is not None:
+            linhas.append(_frase_delta(delta_preco, "o preço vencedor"))
         if simulacao is not None and simulacao.preco_projetado is not None:
             linhas.append(
                 f"Reduza o preço de {alvo} até {formatar_moeda(simulacao.preco_projetado)}."
@@ -164,12 +173,11 @@ def _estrategia(
             if simulacao.preco_piso is not None:
                 linhas.append(
                     f"Não desça abaixo de {formatar_moeda(simulacao.preco_piso)}: é o piso que "
-                    "preserva a rentabilidade mínima."
+                    "ainda compensa para você."
                 )
         else:
             linhas.append(
-                f"Não mexa no preço de {alvo}: a simulação não aprova o corte dentro do piso "
-                "de rentabilidade."
+                f"Não mexa no preço de {alvo}: a simulação não aprova o corte dentro do piso."
             )
     elif gargalo is TipoGargalo.CANCELAMENTO_ALTO:
         linhas.append(f"Investigue os cancelamentos de {alvo}: há ruptura fantasma ou atraso.")
@@ -185,7 +193,28 @@ def _estrategia(
 
     if impacto is not None:
         linhas.append(f"Impacto estimado: {formatar_moeda(impacto)}/mês.")
+
+    participacao = diagnostico.participacao_receita
+    if participacao is not None:
+        linhas.append(
+            f"Esse item é responsável por {formatar_percentual(participacao)} da receita "
+            "do período."
+        )
     return tuple(linhas)
+
+
+def _frase_delta(delta: float, referencia: str) -> str:
+    """Frase de delta percentual frente a uma referência (D4/014).
+
+    Percentual é a forma de comparar: o valor absoluto da diferença expõe a
+    régua da plataforma sem dizer mais nada ao seller. Delta zero vira
+    "alinhado", e não "0,0% acima", que soaria a erro de cálculo.
+    """
+    pontos = delta * 100.0
+    if abs(pontos) < 0.05:
+        return f"Seu valor está alinhado com {referencia}."
+    sentido = "acima" if pontos > 0 else "abaixo"
+    return f"Você está {_decimal(abs(pontos))}% {sentido} de {referencia}."
 
 
 def _decimal(valor: float) -> str:
@@ -544,6 +573,9 @@ def _desserializar_diagnostico(bruto: Mapping[str, Any]) -> DiagnosticoSKU:
         impacto_mensal_estimado=bruto.get("impacto_mensal_estimado"),
         motivo=str(bruto.get("motivo") or ""),
         guardrails=_desserializar_guardrails(bruto.get("guardrails") or ()),
+        delta_percentual_preco=bruto.get("delta_percentual_preco"),
+        delta_percentual_prazo=bruto.get("delta_percentual_prazo"),
+        participacao_receita=bruto.get("participacao_receita"),
     )
 
 

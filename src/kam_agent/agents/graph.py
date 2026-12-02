@@ -35,13 +35,15 @@ from kam_agent.apresentacao import (
     FICHA_INDISPONIVEL,
     ROTULO_ACAO,
     ROTULO_GARGALO,
-    conversao_agregada,
     ficha_tecnica,
     formatar_moeda,
     formatar_percentual,
     gmv_agregado,
     nome_exibicao,
-    rentabilidade_agregada,
+    participacao_na_receita,
+    participacao_top3,
+    unidades_agregadas,
+    variacao_de_navegacao,
 )
 from kam_agent.domain.aggregation import JANELA_PADRAO_DIAS, consolidar_janela
 from kam_agent.domain.diagnostic_engine import DiagnosticoSKU, diagnosticar_catalogo
@@ -283,19 +285,6 @@ def _linha_recomendacao(indice: int, recomendacao: Recomendacao) -> str:
     return f"{indice}. {_descrever_recomendacao(recomendacao)}"
 
 
-def _nota_1p(registros: Iterable[PerformanceSKU]) -> str:
-    """Sinaliza SKUs 1P: explica por que não receberam recomendação de preço."""
-    skus_1p = sorted({r.sku_filho or r.sku_pai for r in registros if r.tem_1p})
-    if not skus_1p:
-        return ""
-    listados = ", ".join(skus_1p[:5]) + ("…" if len(skus_1p) > 5 else "")
-    return (
-        f"\n\nAtenção: {len(skus_1p)} SKU(s) filho com estoque 1P ativo ({listados}). "
-        "Esses itens não recebem recomendação de preço para não disputar a "
-        "Buy Box contra a própria Netshoes."
-    )
-
-
 def _detalhe_preco(simulacao) -> str | None:
     """Frase de preço-piso a partir da simulação auditada (design D10)."""
     if simulacao is None:
@@ -303,9 +292,10 @@ def _detalhe_preco(simulacao) -> str | None:
     piso = getattr(simulacao, "preco_piso", None)
     if piso is None:
         return None
+    # Sem "rentabilidade" nem "margem": os dois termos estão no bloqueio do
+    # validador (D3/014), e o texto ao seller não nomeia a régua interna.
     return (
-        f"Não desça abaixo de {formatar_moeda(piso)}: é o menor preço que preserva "
-        "a rentabilidade mínima exigida."
+        f"Não desça abaixo de {formatar_moeda(piso)}: é o menor preço que ainda compensa para você."
     )
 
 
@@ -317,13 +307,22 @@ PRECISAO_KPI = 4
 
 
 def _agregados(
-    consolidados: Iterable, precomputados: dict[str, float] | None = None
+    consolidados: Iterable,
+    precomputados: dict[str, float] | None = None,
+    *,
+    top3: Iterable[Recomendacao] = (),
+    estado_registros: Iterable[PerformanceSKU] = (),
 ) -> dict[str, float]:
-    """Os três KPIs agregados da janela, omitindo os ausentes.
+    """Indicadores agregados da janela, omitindo os ausentes.
 
     Fonte única para o contexto do LLM e para o conjunto auditado: se cada um
     calculasse por conta própria, voltariam a divergir — que é justamente o
     defeito que a change 005 corrige.
+
+    A partir da 014 (design D3/D4), só indicador transparente ao seller entra
+    aqui: receita, unidades, participação do Top 3 na receita e variação
+    percentual de navegação. Conversão e rentabilidade saíram — o modelo citava
+    o que via, e são réguas internas da plataforma.
 
     ``precomputados`` vale no turno de aprofundamento: a janela inteira não foi
     relida, e o KPI tem de ser o que o plano já auditou — calcular sobre a
@@ -332,11 +331,14 @@ def _agregados(
     if precomputados:
         return dict(precomputados)
 
+    consolidados = tuple(consolidados)
+    registros = tuple(estado_registros or ())
     agregados: dict[str, float] = {}
     for nome, valor in (
         ("gmv", gmv_agregado(consolidados)),
-        ("conversao", conversao_agregada(consolidados)),
-        ("rentabilidade", rentabilidade_agregada(consolidados)),
+        ("unidades", unidades_agregadas(consolidados)),
+        ("participacao_top3", participacao_top3(consolidados, top3 or ())),
+        ("variacao_navegacao", variacao_de_navegacao(registros)),
     ):
         if valor is not None:
             agregados[nome] = valor
@@ -354,17 +356,22 @@ def _valores_auditados(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> 
     valores.extend(estado.get("valores_plano") or ())
 
     for agregado in _agregados(
-        estado.get("consolidados") or (), estado.get("kpis_auditados")
+        estado.get("consolidados") or (),
+        estado.get("kpis_auditados"),
+        top3=top3,
+        estado_registros=estado.get("registros") or (),
     ).values():
         valores.append(agregado)
         arredondado = round(agregado, PRECISAO_KPI)
         if arredondado != agregado:
             valores.append(arredondado)
 
+    # Só preço entra no conjunto auditado. ``rentabilidade_projetada`` e
+    # ``margem_projetada`` ficam de fora de propósito (D3/014): são métricas
+    # internas, e deixá-las aqui autorizaria a redação a citá-las.
     simulacao = estado.get("simulacao_preco")
     if simulacao is not None:
-        campos = ("preco_projetado", "rentabilidade_projetada", "margem_projetada", "preco_piso")
-        for campo in campos:
+        for campo in ("preco_projetado", "preco_piso"):
             valor = getattr(simulacao, campo, None)
             if valor is not None:
                 valores.append(valor)
@@ -376,8 +383,7 @@ def _valores_auditados(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> 
             (sku.preco, sku.preco_formatado),
             (sku.estoque, None),
             (sku.unidades, None),
-            (sku.margem, sku.margem_formatada),
-            (sku.rentabilidade, sku.rentabilidade_formatada),
+            (sku.participacao_receita, sku.participacao_receita_formatada),
             (sku.impacto_estimado, sku.impacto_formatado),
         ):
             if bruto is not None:
@@ -456,20 +462,33 @@ def _skus_relevantes(estado: EstadoAgente) -> tuple[SkuNoContexto, ...]:
             presentes.add(identidade)
 
     diagnosticos = {(d.sku_filho or d.sku_pai): d for d in (estado.get("diagnosticos") or ())}
+    receita_total = sum(c.receita_faturada or 0.0 for c in consolidados)
     return tuple(
-        _sku_do_contexto(c, diagnosticos.get(c.sku_filho or c.sku_pai)) for c in selecionados
+        _sku_do_contexto(
+            c,
+            diagnosticos.get(c.sku_filho or c.sku_pai),
+            receita_total=receita_total,
+        )
+        for c in selecionados
     )
 
 
-def _sku_do_contexto(consolidado, diagnostico=None) -> SkuNoContexto:
+def _sku_do_contexto(
+    consolidado, diagnostico=None, receita_total: float | None = None
+) -> SkuNoContexto:
     """Achata um consolidado no DTO de catálogo, com valores nas duas formas.
 
     O gargalo e o impacto vêm do diagnóstico já calculado (D4 da 010): o
     contexto não recomputa nada, só transporta o que a ferramenta decidiu.
+
+    Margem, rentabilidade e estoque próprio ficaram de fora (D3 da 014). No
+    lugar delas entra a participação do SKU na receita do período — o dado que
+    o seller reconhece como dele e que explica a prioridade.
     """
     identidade = consolidado.sku_filho or consolidado.sku_pai
     impacto = getattr(diagnostico, "impacto_mensal_estimado", None)
     gargalo = getattr(diagnostico, "gargalo", None)
+    participacao = participacao_na_receita(consolidado.receita_faturada, receita_total)
     return SkuNoContexto(
         sku=identidade,
         nome=consolidado.nome_produto,
@@ -486,17 +505,8 @@ def _sku_do_contexto(consolidado, diagnostico=None) -> SkuNoContexto:
             formatar_moeda(consolidado.preco_por) if consolidado.preco_por is not None else None
         ),
         estoque=consolidado.estoque,
-        margem=consolidado.margem,
-        margem_formatada=(
-            formatar_moeda(consolidado.margem) if consolidado.margem is not None else None
-        ),
-        rentabilidade=consolidado.rentabilidade,
-        rentabilidade_formatada=(
-            formatar_percentual(consolidado.rentabilidade)
-            if consolidado.rentabilidade is not None
-            else None
-        ),
-        tem_1p=bool(consolidado.tem_1p),
+        participacao_receita=participacao,
+        participacao_receita_formatada=formatar_percentual(participacao),
         gargalo_principal=(
             ROTULO_GARGALO.get(gargalo.value, gargalo.value) if gargalo is not None else None
         ),
@@ -511,7 +521,10 @@ def _contexto_redacao(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> C
     kpis = {
         nome: round(valor, PRECISAO_KPI)
         for nome, valor in _agregados(
-            estado.get("consolidados") or (), estado.get("kpis_auditados")
+            estado.get("consolidados") or (),
+            estado.get("kpis_auditados"),
+            top3=top3,
+            estado_registros=estado.get("registros") or (),
         ).items()
     }
 
@@ -593,7 +606,7 @@ def _texto_deterministico(
     if detalhe:
         resposta += f"\n\n{detalhe}"
 
-    return resposta + _nota_1p(estado.get("registros") or ())
+    return resposta
 
 
 def _texto_catalogo(estado: EstadoAgente) -> str:
@@ -611,8 +624,7 @@ def _texto_catalogo(estado: EstadoAgente) -> str:
         nome = sku.nome or sku.sku
         receita = sku.gmv_formatado or formatar_moeda(sku.gmv)
         estoque = f", estoque {int(sku.estoque)} un." if sku.estoque is not None else ""
-        selo_1p = " (estoque 1P ativo)" if sku.tem_1p else ""
-        linhas.append(f"{posicao}. {nome} — SKU {sku.sku}: {receita}{estoque}{selo_1p}")
+        linhas.append(f"{posicao}. {nome} — SKU {sku.sku}: {receita}{estoque}")
     return "\n".join(linhas)
 
 
