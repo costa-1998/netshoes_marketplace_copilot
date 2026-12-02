@@ -73,11 +73,21 @@ def test_html_contem_todos_os_elementos() -> None:
     html = renderizar_html(vm)
     assert "Mary Jane Calçados" in html
     assert "4.8" in html
-    assert "GMV" in html and "Conversão" in html and "Rentabilidade" in html
+    assert "Receita (GMV)" in html
+    assert "Unidades vendidas" in html and "Participação Top 3" in html
     assert "F1" in html and "F2" in html
     assert "CRITICA" in html or "MEDIA" in html
     assert "Impacto estimado" in html
     assert "R$" in html
+
+
+def test_card_nao_exibe_metrica_interna() -> None:
+    """Conversão e rentabilidade são réguas da plataforma, não do seller (014)."""
+    vm = montar_view_model(_estado())
+    assert vm is not None
+    html = renderizar_html(vm)
+    for proibido in ("Conversão", "Rentabilidade", "Margem", "Comissão"):
+        assert proibido not in html
 
 
 def test_valores_do_view_model_sao_os_auditados() -> None:

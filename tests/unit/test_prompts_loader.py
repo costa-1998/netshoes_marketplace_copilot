@@ -50,14 +50,18 @@ def test_roteador_lista_as_intencoes_do_contrato() -> None:
 
 
 def test_consultivo_mantem_persona_e_guardrails() -> None:
-    """Persona da Nath (change 013) sem afrouxar nenhuma regra inegociável."""
+    """Persona da Nath (013) sem afrouxar regra inegociável nem vazar métrica (014)."""
     texto = carregar(PROMPT_CONSULTIVO)
     assert "Nath" in texto
     assert "nome fantasia" in texto.lower()
     assert "ANTIVAGUIDÃO" in texto
     assert "CAIXA PRETA" in texto
-    assert "tem_1p" in texto
     assert "plano_gargalo" in texto, "aprofundamento precisa estar instruído"
+    # Change 014: a trava de preço permanece, mas sem nomear a operação interna,
+    # e as métricas da plataforma passam a ser expressamente proibidas.
+    assert "tem_1p" not in texto
+    assert "SIGILO DE MÉTRICAS INTERNAS" in texto
+    assert "rentabilidade" in texto.lower()
 
 
 def test_outreach_carrega_e_exige_gancho_e_brevidade() -> None:

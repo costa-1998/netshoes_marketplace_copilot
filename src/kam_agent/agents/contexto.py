@@ -47,6 +47,11 @@ class SkuNoContexto(BaseModel):
 
     Carrega o valor bruto **e** a forma formatada: o modelo cita o que vê, e a
     validação precisa aceitar a forma exibida sem afrouxar a fronteira.
+
+    Só métrica transparente ao seller (design D3 da 014): margem, rentabilidade
+    e a flag de estoque próprio saíram daqui. Enquanto o número estava no
+    contexto, o modelo o repetia — instrução de prompt não é verificável,
+    ausência de dado é.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -60,11 +65,9 @@ class SkuNoContexto(BaseModel):
     preco: float | None = None
     preco_formatado: str | None = None
     estoque: float | None = None
-    margem: float | None = None
-    margem_formatada: str | None = None
-    rentabilidade: float | None = None
-    rentabilidade_formatada: str | None = None
-    tem_1p: bool = False
+    #: Participação do SKU na receita da janela (D4/014): ``0.145`` = 14,5%.
+    participacao_receita: float | None = None
+    participacao_receita_formatada: str | None = None
     #: Gargalo e impacto do diagnóstico já calculado para este SKU (D4 da 010).
     gargalo_principal: str | None = None
     impacto_estimado: float | None = None
@@ -106,6 +109,9 @@ class ContextoRedacao(BaseModel):
     #: Nome comercial da loja (change 013). Vazio quando a origem não o traz;
     #: o prompt recai em ``nome_seller``.
     nome_fantasia: str | None = None
+    #: Indicadores transparentes da janela (D3/014): ``gmv``, ``unidades``,
+    #: ``participacao_top3`` e ``variacao_navegacao``. Nenhuma métrica interna
+    #: da plataforma entra aqui.
     kpis: dict[str, float] = Field(default_factory=dict)
     recomendacoes: tuple[str, ...] = ()
     detalhe_preco: str | None = None

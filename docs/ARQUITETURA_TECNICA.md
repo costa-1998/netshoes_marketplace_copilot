@@ -33,9 +33,15 @@ texto**:
 | Redação | como dizer isso ao seller | não (LLM) | `agents/adk_pipeline.py` (`redigir`) |
 
 O LLM nunca calcula número. Ele escolhe uma intenção e escreve um texto sobre
-um contexto que já vem auditado. Toda aritmética — GMV, rentabilidade,
-impacto, preço-piso — acontece em código puro, e o texto gerado é rejeitado se
+um contexto que já vem auditado. Toda aritmética — GMV, impacto, preço-piso,
+delta percentual — acontece em código puro, e o texto gerado é rejeitado se
 citar um número que não exista no conjunto auditado (§5.4).
+
+O contexto entregue ao modelo contém **apenas métricas transparentes ao
+seller** (§4.8): receita, unidades, preço, estoque, participação na receita e
+delta percentual. Rentabilidade, margem, comissão e taxa de conversão orientam
+a decisão do motor e não compõem material de redação — enquanto o número está
+no contexto, o modelo o repete.
 
 ### 1.2 Arquitetura hexagonal (Ports & Adapters)
 
@@ -329,15 +335,24 @@ ordem da constituição:
 1. `RUPTURA_CURVA_A` — Curva A com cobertura ≤ `COBERTURA_MINIMA_CURVA_A` (3 dias).
 2. `LOGISTICA_PRAZO_FRETE` — Buy Box bloqueado por preço competitivo + prazo
    pior que o vencedor.
-3. `PRECO_ACIMA_CONCORRENTE` — `delta_preco > 0` com Buy Box saudável.
+3. `PRECO_ACIMA_CONCORRENTE` — preço praticado acima do vencedor, com Buy Box
+   saudável.
 4. `CANCELAMENTO_ALTO` — taxa > `TAXA_CANCELAMENTO_LIMITE` (15%).
 5. `ATRITO_CHECKOUT` — queda ≥ `QUEDA_FUNIL_ACENTUADA` (30%) entre etapas de
    checkout.
-6. `TRAVA_1P` — 1P ativo sem outro gargalo anterior.
-7. `NENHUM` / `NAO_AVALIAVEL`.
+6. `NENHUM` / `NAO_AVALIAVEL`.
 
-A presença de 1P **não** esconde o gargalo real: ela apenas impede a
-recomendação de redução de preço.
+A presença de estoque próprio da Netshoes **não** é gargalo (change 014): ela é
+trava da ação de preço, resolvida em `avaliar_trava_1p` e em
+`guardrails_da_acao`. Como gargalo, ela vazava a operação interna ao seller e
+não tinha fórmula de impacto.
+
+**Gargalo só a partir de insumo medido.** `medido(valor)` /
+`valor_medido(valor)` (`domain/guardrails.py`) definem a regra: em preço,
+duração e receita, `None`, zero e negativo são **dado não preenchido**, e a
+regra que depende deles resulta em `NAO_AVALIAVEL`. Em contagem (estoque,
+cancelamentos, etapas do funil) e em diferença (`delta_preco`, `delta_prazo`),
+zero é informação e continua sendo medição.
 
 ### 4.4 Guardrails como três estados
 
@@ -353,6 +368,8 @@ Regras principais (`domain/guardrails.py`):
   prioriza reposição.
 - `diagnosticar_funil` / `diagnosticar_cancelamento` — atrito e cancelamento.
 - `_avaliar_piso_rentabilidade` — usa `simular_reducao_para_vencedor`.
+- `medido` / `valor_medido` — zero, nulo e negativo em preço, duração e receita
+  não são medição (change 014).
 
 `guardrails_da_acao(registro, tipo)` decide **quais** regras governam cada
 ação: uma ação que resolve um gargalo não é bloqueada por ele. Reposição de
@@ -444,9 +461,31 @@ plano.
 ### 5.3 Lentes comerciais silenciosas
 
 O bloco "COMO LER O DADO" lista critérios de leitura (alta receita com estoque
-baixo, 1P ativo, gargalo logístico, estoque alto com baixa saída). Eles são
-critério interno, **nunca vocabulário**: o prompt proíbe explicitamente citar
-os nomes das lentes ao seller.
+baixo, item que não pode receber corte de preço, gargalo logístico, estoque alto
+com baixa saída, peso na receita). Eles são critério interno, **nunca
+vocabulário**: o prompt proíbe explicitamente citar os nomes das lentes ao
+seller.
+
+A trava de estoque próprio é o caso extremo dessa regra (change 014): a ação de
+preço continua proibida, mas a razão nunca é explicada. O texto orienta
+disponibilidade, prazo ou giro, e o validador reprova qualquer menção a 1P,
+estoque próprio ou disputa de Buy Box contra a própria Netshoes.
+
+### 5.3.1 Métricas internas e deltas percentuais
+
+Rentabilidade, margem, comissão (`take_rate`), taxa de conversão (`CVR`) e
+volume absoluto de visitas/sessões orientam a decisão e **não** aparecem no
+card, no contexto do modelo nem no texto. No lugar delas:
+
+- **delta percentual** frente ao vencedor da Buy Box — `8,5% acima do preço
+  vencedor`, `25,0% acima do prazo vencedor`;
+- **variação percentual** de navegação contra o período anterior (as duas
+  metades da janela), sem número absoluto;
+- **participação percentual** do SKU na receita — `14,5% da receita do
+  período`.
+
+O card PNG exibe `RECEITA (GMV)`, `UNIDADES VENDIDAS` e `PARTICIPAÇÃO TOP 3`;
+`CONVERSÃO` e `RENTABILIDADE` saíram.
 
 ### 5.4 Fronteira numérica
 
@@ -459,9 +498,13 @@ prompt não é verificável, comparação de números é.
   arredondamento de centavos.
 - `skus_auditados` descarta códigos de SKU (inclusive puramente numéricos, como
   `206-0246-068-6`) para que o validador não os leia como valores.
-- `validar_sem_vazamento(texto)` rejeita termos internos (`_TERMOS_INTERNOS`:
-  BigQuery, SQL, JSON, pipeline, prompt, fallback, validador, especialista, ADK)
-  e blocos de código.
+- `validar_sem_vazamento(texto)` rejeita três famílias de termo e blocos de
+  código: vocabulário de arquitetura (`_TERMOS_INTERNOS`: BigQuery, SQL, JSON,
+  pipeline, prompt, fallback, validador, especialista, ADK), **métricas
+  internas da plataforma** (`_TERMOS_PROIBIDOS`: rentabilidade, margem,
+  comissão, take rate, conversão, CVR, visitas, sessões) e a **operação de
+  estoque próprio** (`_EXPRESSOES_PROIBIDAS` e o token `1P`), introduzidas na
+  change 014.
 
 A redação que viola qualquer uma das duas checagens é descartada e substituída
 pelo texto determinístico da intenção. A checagem roda no

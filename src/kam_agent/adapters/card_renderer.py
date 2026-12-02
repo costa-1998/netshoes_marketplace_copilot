@@ -9,12 +9,12 @@ from pathlib import Path
 from kam_agent.apresentacao import (
     ROTULO_ACAO,
     ROTULO_GARGALO,
-    conversao_agregada,
     formatar_moeda,
     formatar_percentual,
     gmv_agregado,
     nome_exibicao,
-    rentabilidade_agregada,
+    participacao_top3,
+    unidades_agregadas,
 )
 from kam_agent.ports.renderer_port import CardViewModel, RecomendacaoCard
 
@@ -88,10 +88,22 @@ def montar_view_model(estado: dict) -> CardViewModel | None:
             else None
         ),
         gmv_formatado=_moeda(gmv_agregado(consolidados)),
-        conversao_formatada=_percentual(conversao_agregada(consolidados)),
-        rentabilidade_formatada=_percentual(rentabilidade_agregada(consolidados)),
+        # Indicadores transparentes ao seller (D5 da 014): conversão e
+        # rentabilidade eram réguas internas da plataforma exibidas numa imagem
+        # que o seller encaminha. Unidades e participação dizem o mesmo sobre a
+        # loja dele sem expor a régua.
+        unidades_formatadas=_unidades(unidades_agregadas(consolidados)),
+        participacao_top3_formatada=_percentual(participacao_top3(consolidados, recomendacoes)),
         recomendacoes=cards,
     )
+
+
+def _unidades(valor: float | None) -> str:
+    """Unidades vendidas no padrão pt-BR, sem casas decimais quando inteiro."""
+    if valor is None:
+        return "—"
+    inteiro = int(round(valor))
+    return f"{inteiro:,}".replace(",", ".")
 
 
 def _severidade_da_rec(rec, estado: dict) -> str:

@@ -166,10 +166,17 @@ def test_ficha_traz_alerta_de_ruptura(registros) -> None:
     assert "Reponha" in resposta or "ruptura" in resposta
 
 
-def test_ficha_nao_recomenda_preco_em_1p(registros) -> None:
+def test_ficha_de_sku_com_estoque_proprio_nao_menciona_1p(registros) -> None:
+    """A trava de preço continua, mas a ficha não a nomeia ao seller (014).
+
+    Antes este teste exigia a menção a "1P" no texto. A change 014 removeu a
+    menção — a operação interna da plataforma não vai para o texto — e a trava
+    segue coberta por ``test_guardrails_1p``.
+    """
     resposta = _executar(registros, "ficha técnica do SKU 206-0358-026-P")["resposta"]
-    assert "1P" in resposta
-    assert "redução de preço" in resposta or "reduzir o preço" in resposta
+    assert "Conjunto Santos Infantil 3 Peças - P" in resposta
+    assert "1P" not in resposta
+    assert "Netshoes" not in resposta
 
 
 def test_ficha_sem_catalogo_pede_sku() -> None:
@@ -178,13 +185,20 @@ def test_ficha_sem_catalogo_pede_sku() -> None:
     assert "não encontrei" in resposta.lower()
 
 
-def test_contexto_do_sku_tem_curva_e_rentabilidade(registros) -> None:
+def test_contexto_do_sku_tem_curva_e_participacao(registros) -> None:
+    """O contexto do SKU traz curva, estoque e participação — não rentabilidade.
+
+    Rentabilidade, margem e a flag de estoque próprio saíram do contexto na
+    change 014: são métricas internas, e o modelo citava o que via.
+    """
     estado = _executar(registros, "ficha técnica do SKU D41-0914-060-UN")
     sku = next(s for s in _skus_relevantes(estado) if s.sku == "D41-0914-060-UN")
     assert sku.categoria_curva == "A"
-    assert sku.rentabilidade is not None
-    assert sku.rentabilidade_formatada is not None
     assert sku.estoque == 2.0
+    assert sku.participacao_receita is not None
+    assert sku.participacao_receita_formatada is not None
+    assert not hasattr(sku, "rentabilidade")
+    assert not hasattr(sku, "tem_1p")
 
 
 # --- Caixa preta ----------------------------------------------------------

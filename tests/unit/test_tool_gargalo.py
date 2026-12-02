@@ -29,9 +29,16 @@ def test_ruptura_curva_a_tem_prioridade() -> None:
     assert gargalo_do_sku(registro) is TipoGargalo.RUPTURA_CURVA_A
 
 
-def test_trava_1p_identificada() -> None:
+def test_estoque_proprio_nao_e_gargalo() -> None:
+    """Presença de estoque próprio é trava da ação de preço, não gargalo (014).
+
+    Antes este teste esperava ``TRAVA_1P``. O tipo saiu da classificação: como
+    gargalo, ele vazava a operação interna ao seller e estourava o motor de
+    diagnóstico, que não tem fórmula de impacto para ele. A trava continua
+    bloqueando a redução de preço — isso é coberto em ``test_guardrails_1p``.
+    """
     registro = _registro(sku_filho="F1", categoria_curva="B", tem_1p=True)
-    assert gargalo_do_sku(registro) is TipoGargalo.TRAVA_1P
+    assert gargalo_do_sku(registro) is TipoGargalo.NENHUM
 
 
 def test_sem_gargalo() -> None:

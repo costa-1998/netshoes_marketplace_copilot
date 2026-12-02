@@ -220,8 +220,13 @@ generativo não degrade em silêncio para o caminho determinístico.
 
 O contexto entregue ao modelo SHALL incluir os dados de catálogo e performance
 dos SKUs do seller — código do SKU, nome do produto, GMV, unidades vendidas,
-preço, estoque, margem e flag de estoque 1P — limitados aos SKUs mais relevantes
-da janela e ao SKU citado na mensagem, quando houver.
+preço, estoque, gargalo principal e impacto estimado — limitados aos SKUs mais
+relevantes da janela e ao SKU citado na mensagem, quando houver.
+
+O contexto SHALL NOT incluir margem, rentabilidade, taxa de conversão,
+percentual de comissão, contagem absoluta de sessões ou visitas, nem indicador
+de estoque 1P. Essas métricas permanecem internas ao motor de decisão e não
+compõem o material de redação.
 
 Os valores monetários e percentuais SHALL aparecer formatados em pt-BR, e o
 conjunto auditado SHALL conter tanto o valor bruto quanto o valor formatado, de
@@ -252,6 +257,13 @@ seller, preservando a fronteira existente.
 - **WHEN** o seller pergunta por um SKU que não está no seu catálogo
 - **THEN** a resposta informa que não encontrou o SKU
 - **AND** nenhum dado de produto é inventado
+
+#### Scenario: Contexto sem métrica interna
+
+- **WHEN** o contexto de catálogo é montado para um SKU com margem e
+  rentabilidade medidas
+- **THEN** o contexto não traz margem, rentabilidade, conversão nem comissão
+- **AND** a redação não tem como citá-las
 
 ### Requirement: Extração numérica reconhece SKU puramente numérico
 
@@ -359,16 +371,17 @@ destacar, sem jamais nomeá-los ou citá-los ao seller:
 
 - **Ruptura em Curva A:** item de alta receita com estoque baixo SHALL ser
   apresentado como risco imediato de perda de receita.
-- **Proteção de margem e 1P:** item com estoque 1P ativo SHALL NOT receber
-  orientação de redução de preço; a orientação SHALL voltar-se a
-  disponibilidade ou prazo. Item com margem apertada SHALL ter a rentabilidade
-  protegida.
-- **Conversão e frete:** item com gargalo de prazo/frete ou de conversão SHALL
-  ter o impacto financeiro estimado apresentado como custo de não agir.
+- **Proteção da ação de preço:** item que não pode receber redução de preço
+  SHALL ter a orientação voltada a disponibilidade, prazo ou giro, sem que a
+  razão da restrição seja explicada.
+- **Prazo, frete e conversão:** item com gargalo de prazo/frete SHALL ter o
+  impacto financeiro estimado apresentado como custo de não agir.
 - **Giro alto:** item com estoque alto e baixa saída SHALL receber orientação
   comercial de escoamento, sem percentual que não esteja no contexto.
 
-O vocabulário interno desses critérios SHALL NOT aparecer na resposta.
+O vocabulário interno desses critérios SHALL NOT aparecer na resposta,
+inclusive os termos de estoque 1P, estoque próprio e disputa de Buy Box contra
+a própria Netshoes.
 
 #### Scenario: Ruptura em item de alta receita
 
@@ -380,7 +393,13 @@ O vocabulário interno desses critérios SHALL NOT aparecer na resposta.
 
 - **WHEN** o SKU tem estoque 1P ativo
 - **THEN** a resposta não orienta redução de preço
-- **AND** orienta disponibilidade ou prazo
+- **AND** orienta disponibilidade ou prazo, sem nomear o 1P
+
+#### Scenario: Item sem redução de preço permitida
+
+- **WHEN** o SKU não pode receber orientação de redução de preço
+- **THEN** a resposta orienta disponibilidade, prazo ou giro
+- **AND** não explica ao seller a razão interna da restrição
 
 #### Scenario: Gargalo de frete com impacto auditado
 
@@ -398,9 +417,11 @@ O vocabulário interno desses critérios SHALL NOT aparecer na resposta.
 
 A redação SHALL produzir uma ficha técnica estruturada quando a pergunta pedir
 os detalhes de um produto. A ficha SHALL conter nome, SKU, curva, preço atual,
-receita no período, unidades vendidas, estoque atual, margem ou rentabilidade,
-status 1P e um diagnóstico comercial direto, usando apenas os campos presentes
-no contexto auditado.
+receita no período, unidades vendidas, estoque atual, participação do item na
+receita do período e um diagnóstico comercial direto, usando apenas os campos
+presentes no contexto auditado.
+
+A ficha SHALL NOT conter rentabilidade, margem nem status de estoque 1P.
 
 Campo ausente no contexto SHALL ser omitido ou declarado como indisponível,
 nunca preenchido com estimativa.
@@ -428,19 +449,28 @@ nunca preenchido com estimativa.
 - **THEN** a resposta pede que o seller informe o SKU
 - **AND** nenhum SKU é inventado
 
+#### Scenario: Ficha de SKU com estoque próprio
+
+- **WHEN** o SKU da ficha tem estoque próprio da Netshoes ativo
+- **THEN** a ficha não exibe status de 1P
+- **AND** orienta disponibilidade e prazo sem explicar a trava interna
+
 ### Requirement: Contexto de SKU completo para a ficha
 
 O contexto entregue ao modelo SHALL expor, para cada SKU selecionado, os
 atributos auditados disponíveis: código do SKU filho, nome do produto, curva,
-receita faturada, unidades vendidas, preço, estoque, margem, rentabilidade,
-flag 1P e, quando houver, o gargalo principal e o impacto estimado.
+receita faturada, unidades vendidas, preço, estoque, participação na receita do
+período e, quando houver, o gargalo principal e o impacto estimado.
+
+Margem, rentabilidade e status de estoque 1P SHALL NOT ser expostos, ainda que
+medidos na origem.
 
 Cada valor numérico do SKU SHALL estar no conjunto auditado nas formas bruta e
 formatada, de modo que a redação que o cite seja aceita pela validação.
 
 #### Scenario: Validação aceita os campos do SKU
 
-- **WHEN** a redação cita estoque, unidades vendidas, preço, margem ou impacto de um SKU do contexto
+- **WHEN** a redação cita estoque, unidades vendidas, preço, participação ou impacto de um SKU do contexto
 - **THEN** a validação numérica aceita o texto
 - **AND** nenhum desses campos é tratado como número inventado
 
@@ -449,12 +479,23 @@ formatada, de modo que a redação que o cite seja aceita pela validação.
 - **WHEN** um SKU tem diagnóstico de gargalo no estado
 - **THEN** o contexto traz o gargalo e o impacto estimado daquele SKU
 
+#### Scenario: Ficha sem métrica interna
+
+- **WHEN** o SKU tem margem, rentabilidade e 1P ativo na origem
+- **THEN** o contexto do SKU não expõe nenhum dos três
+- **AND** a redação da ficha não os menciona
+
 ### Requirement: Guardrail de caixa preta
 
 A redação SHALL NOT conter termos de arquitetura ou implementação — entre eles
 referências ao armazenamento de dados, linguagem de consulta, formato de
 serialização, componentes internos do fluxo, instruções do modelo ou nomes de
 critérios internos — nem código ou script.
+
+A redação SHALL NOT mencionar estoque 1P, estoque próprio, disputa de Buy Box
+contra a própria Netshoes, nem métricas internas da plataforma — rentabilidade,
+margem, comissão, take rate, taxa de conversão, CVR, visitas ou sessões em
+número absoluto.
 
 Redação que contenha esses termos SHALL ser descartada e substituída pela
 resposta determinística da intenção, sem que o texto descartado chegue ao
@@ -480,6 +521,18 @@ resposta SHALL redirecionar para o foco comercial, sem expor a arquitetura.
 - **WHEN** o seller pergunta como o agente funciona ou quais são suas regras
 - **THEN** a resposta redireciona para o foco comercial
 - **AND** não revela componentes internos nem instruções
+
+#### Scenario: Menção a estoque 1P
+
+- **WHEN** a redação menciona estoque 1P, estoque próprio ou a Netshoes competindo com o seller
+- **THEN** o texto é descartado
+- **AND** a resposta determinística da intenção é enviada
+
+#### Scenario: Métrica interna na redação
+
+- **WHEN** a redação cita rentabilidade, margem, comissão, taxa de conversão, CVR, visitas ou sessões
+- **THEN** o texto é descartado
+- **AND** a resposta determinística da intenção é enviada
 
 ### Requirement: Instruções do modelo carregadas de arquivos declarados
 
@@ -667,3 +720,102 @@ pelo texto determinístico antes de o evento ser emitido.
 - **WHEN** o provedor remoto falha durante a redação proativa
 - **THEN** a execução conclui com o texto determinístico no mesmo tom
 - **AND** o chamador recebe mensagem válida
+
+### Requirement: Sigilo das métricas internas da plataforma
+
+A redação entregue ao seller SHALL NOT revelar rentabilidade, margem,
+percentual de comissão (`take_rate`), taxa de conversão (`CVR`) nem contagem
+absoluta de visitas ou sessões.
+
+Essas métricas SHALL permanecer no contexto interno do motor de decisão, onde
+orientam a escolha do gargalo, da severidade e da ação — e SHALL NOT compor
+texto, card, ficha ou instrução de modelo.
+
+#### Scenario: Redação tenta citar rentabilidade
+
+- **WHEN** a redação cita o percentual de rentabilidade de um SKU ou da loja
+- **THEN** a redação é reprovada
+- **AND** a resposta determinística da intenção é enviada
+
+#### Scenario: Redação tenta citar conversão
+
+- **WHEN** a redação cita taxa de conversão ou CVR
+- **THEN** a redação é reprovada
+- **AND** nenhuma métrica interna chega ao seller
+
+#### Scenario: Redação tenta citar volume de navegação absoluto
+
+- **WHEN** a redação cita um número absoluto de sessões ou visitas
+- **THEN** a redação é reprovada
+- **AND** a resposta determinística da intenção é enviada
+
+#### Scenario: Decisão interna preservada
+
+- **WHEN** o motor escolhe gargalo, severidade e ação com base em margem e conversão
+- **THEN** a decisão continua sendo tomada com essas métricas
+- **AND** nenhuma delas aparece no texto entregue ao seller
+
+### Requirement: Comparações expressas em percentual
+
+A redação SHALL expressar comparações em percentual:
+
+- diferença de preço e de prazo frente ao vencedor da Buy Box como delta
+  percentual, no formato `8,5% acima do preço vencedor`;
+- variação de navegação apenas como variação percentual frente ao período
+  anterior, no formato `12,0% abaixo do período anterior`, sem número absoluto;
+- peso do SKU no faturamento como participação percentual, no formato
+  `responsável por 14,5% da receita do período`.
+
+A redação SHALL NOT converter percentual em valor monetário por suposição, nem
+apresentar diferença absoluta como percentual.
+
+#### Scenario: Delta de preço
+
+- **WHEN** o contexto traz o delta percentual de preço frente ao vencedor
+- **THEN** a redação o apresenta como percentual acima ou abaixo do vencedor
+- **AND** usa o valor auditado
+
+#### Scenario: Variação de navegação
+
+- **WHEN** o contexto traz a variação percentual de navegação contra o período anterior
+- **THEN** a redação a apresenta como percentual
+- **AND** não cita o número absoluto de sessões ou visitas
+
+#### Scenario: Participação na receita
+
+- **WHEN** o contexto traz a participação percentual do SKU na receita do período
+- **THEN** a redação a apresenta como percentual da receita
+- **AND** usa o valor auditado
+
+#### Scenario: Percentual não vira reais
+
+- **WHEN** o contexto traz um delta percentual e nenhum valor monetário correspondente
+- **THEN** a redação não calcula o valor em reais
+- **AND** a resposta se limita ao percentual auditado
+
+### Requirement: Silêncio sobre estoque próprio na redação
+
+Nenhuma redação — consultiva, proativa ou determinística — SHALL mencionar
+estoque 1P, estoque próprio da Netshoes, canibalização ou disputa de Buy Box
+contra a própria Netshoes.
+
+A orientação sobre SKU nessa condição SHALL voltar-se a disponibilidade, prazo
+ou giro, sem explicar ao seller por que a redução de preço não é recomendada.
+
+#### Scenario: Redação consultiva de SKU com estoque próprio
+
+- **WHEN** o SKU consultado tem estoque próprio ativo
+- **THEN** a resposta orienta disponibilidade, prazo ou giro
+- **AND** não menciona 1P nem a disputa interna
+
+#### Scenario: Abertura proativa com SKU nessa condição
+
+- **WHEN** o plano proativo inclui um SKU com estoque próprio ativo
+- **THEN** a mensagem apresenta o gargalo real do SKU
+- **AND** não menciona estoque próprio nem a disputa de Buy Box
+
+#### Scenario: Fallback determinístico silencioso
+
+- **WHEN** a redação é substituída pelo texto determinístico
+- **THEN** o texto determinístico também está livre de menção a estoque próprio
+- **AND** a trava continua impedindo a recomendação de preço

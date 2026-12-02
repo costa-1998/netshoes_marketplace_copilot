@@ -24,6 +24,11 @@ class CardViewModel(BaseModel):
     """View model achatado entregue ao template (design D5).
 
     Contém apenas strings já formatadas — o template não calcula nada.
+
+    Os indicadores são transparentes ao seller (design D5 da 014): receita,
+    unidades vendidas e participação do Top 3 na receita. Conversão e
+    rentabilidade saíram — são réguas internas da plataforma, e o card é a
+    vitrine que o seller encaminha.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -31,8 +36,8 @@ class CardViewModel(BaseModel):
     nome_seller: str
     reputacao: str | None = None
     gmv_formatado: str
-    conversao_formatada: str
-    rentabilidade_formatada: str
+    unidades_formatadas: str
+    participacao_top3_formatada: str
     recomendacoes: tuple[RecomendacaoCard, ...] = Field(default_factory=tuple)
 
 

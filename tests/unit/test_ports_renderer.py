@@ -31,8 +31,8 @@ def test_view_model_rejeita_campo_extra() -> None:
         CardViewModel(
             nome_seller="X",
             gmv_formatado="R$ 0,00",
-            conversao_formatada="—",
-            rentabilidade_formatada="—",
+            unidades_formatadas="—",
+            participacao_top3_formatada="—",
             campo_extra=1,
         )
 

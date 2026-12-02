@@ -9,7 +9,7 @@ acima de 5%, quando o SKU tem 1P ativo ou quando está em ruptura de Curva A.
 from __future__ import annotations
 
 from kam_agent.domain.enums import ResultadoGuardrail
-from kam_agent.domain.guardrails import PISO_RENTABILIDADE
+from kam_agent.domain.guardrails import PISO_RENTABILIDADE, valor_medido
 from kam_agent.domain.models import PerformanceSKU, ResultadoGuardrailDetalhado
 
 
@@ -26,9 +26,14 @@ def custo_unitario_implicito(registro: PerformanceSKU) -> float | None:
     """Custo unitário implícito, derivado do estado atual do registro.
 
     ``custo = preco_por * (1 - comissao) - margem / unidades``
+
+    Preço e comissão são medições (D1/014): comissão zero não é "sem
+    comissão", é percentual que a origem não preencheu — e derivar custo com
+    ela produziria um preço-piso falso. Margem e unidades são contagem/valor da
+    janela: zero ali é informação, e a fórmula só exige que existam.
     """
-    preco = registro.preco_por
-    comissao = registro.percentual_de_comissao
+    preco = valor_medido(registro.preco_por)
+    comissao = valor_medido(registro.percentual_de_comissao)
     margem = registro.margem
     unidades = registro.unidades_vendidas
     if preco is None or comissao is None or margem is None or not unidades:
@@ -65,6 +70,8 @@ def _bloqueio_por_guardrail(registro: PerformanceSKU) -> str | None:
     from kam_agent.domain.guardrails import avaliar_ruptura_curva_a
 
     if registro.tem_1p:
+        # O motivo é auditável internamente, mas não compõe texto ao seller
+        # (D2/014): a redação é reprovada se mencionar 1P.
         return "SKU filho com 1P ativo: redução de preço proibida pela trava 1P."
 
     ruptura = avaliar_ruptura_curva_a(registro)
@@ -80,20 +87,22 @@ def simular_reducao_para_vencedor(
     """Simula reduzir o preço praticado ao preço de referência vencedor."""
     guardrail = "rentabilidade_simulacao_preco"
 
-    if registro.preco_por is None or registro.winner_avg_price is None:
+    # Preços são medições (D1/014): zero não é preço, é campo não preenchido.
+    preco_praticado = valor_medido(registro.preco_por)
+    preco_alvo = valor_medido(registro.winner_avg_price)
+    if preco_praticado is None or preco_alvo is None:
         return ResultadoSimulacaoPreco(
             guardrail=guardrail,
             resultado=ResultadoGuardrail.NAO_AVALIAVEL,
-            motivo="Preço praticado ou preço vencedor ausente.",
+            motivo="Preço praticado ou preço vencedor não medido.",
         )
 
-    preco_alvo = registro.winner_avg_price
-    if preco_alvo >= registro.preco_por:
+    if preco_alvo >= preco_praticado:
         return ResultadoSimulacaoPreco(
             guardrail=guardrail,
             resultado=ResultadoGuardrail.APROVADO,
             motivo="Preço praticado já é menor ou igual ao vencedor; sem redução.",
-            preco_projetado=registro.preco_por,
+            preco_projetado=preco_praticado,
         )
 
     bloqueio = _bloqueio_por_guardrail(registro)
@@ -105,12 +114,14 @@ def simular_reducao_para_vencedor(
             preco_projetado=preco_alvo,
         )
 
-    comissao = registro.percentual_de_comissao
+    # Comissão é percentual da plataforma: ausente ou zero não sustenta
+    # projeção — zero ali significa "não veio", não "sem comissão".
+    comissao = valor_medido(registro.percentual_de_comissao)
     if comissao is None:
         return ResultadoSimulacaoPreco(
             guardrail=guardrail,
             resultado=ResultadoGuardrail.NAO_AVALIAVEL,
-            motivo="Percentual de comissão ausente.",
+            motivo="Percentual de comissão não medido.",
             preco_projetado=preco_alvo,
         )
 

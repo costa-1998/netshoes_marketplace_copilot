@@ -5,6 +5,11 @@ produzia um KPI fracionário, o modelo repetia o valor e o extrator o partia em
 dois. Testar o extrator isolado ou o contexto isolado não cobria essa junção —
 por isso ela tem teste próprio.
 
+O KPI fracionário usado aqui é a **participação do Top 3 na receita** (change
+014): a taxa de conversão saiu do contexto, porque é métrica interna da
+plataforma. A junção que o teste protege é a mesma — fração de muitas casas
+entregue ao modelo, repetida por ele e revalidada pelo extrator.
+
 Com o ADK (change 012) a junção é a mesma: o ``FunctionNode`` de consolidação
 monta o ``ContextoRedacao``, o ``LlmAgent`` redige e o ``after_model_callback``
 valida. Os testes passam pelo ``executar`` para exercitar o pipeline real, com
@@ -51,21 +56,21 @@ class _LLMQueEcoa:
 
     def redigir(self, contexto: ContextoRedacao) -> RedacaoResposta:
         self.contextos.append(contexto)
-        conversao = contexto.kpis.get("conversao")
-        if conversao is None:
+        participacao = contexto.kpis.get("participacao_top3")
+        if participacao is None:
             return RedacaoResposta(texto="Catálogo sem gargalos acionáveis no período.")
         if self._forma == "bruta":
             # Simula o modelo recomputando a partir dos mesmos dados.
-            conversao = 0.018377065422352904
+            participacao = 1 / 2100
         return RedacaoResposta(
-            texto=f"A taxa de conversão do catálogo é {conversao} no período analisado."
+            texto=(f"A participação do Top 3 na receita do período é {participacao}.")
         )
 
 
 class _LLMInventor(_LLMQueEcoa):
     def redigir(self, contexto: ContextoRedacao) -> RedacaoResposta:
         self.contextos.append(contexto)
-        return RedacaoResposta(texto="A conversão é 0.0999 no período analisado.")
+        return RedacaoResposta(texto="A participação do Top 3 é 0.0999 no período.")
 
 
 def _registro(**extra: object) -> PerformanceSKU:
@@ -77,18 +82,36 @@ def _registro(**extra: object) -> PerformanceSKU:
         "categoria_curva": "A",
         "cobertura": 1.0,
         "tem_1p": False,
+        # 100 de 2.100 da janela: 0,0476190476... — fração com muitas casas,
+        # que é o que o extrator precisa ler como um único número.
         "receita_faturada": 100.0,
-        # 1 compra / 54 cliques = 0.0185185185... — fração com muitas casas.
-        "compras_faturadas": 1.0,
-        "cliques": 54.0,
     }
     dados.update(extra)
     return PerformanceSKU(**dados)
 
 
+def _registro_saudavel() -> PerformanceSKU:
+    """Segundo SKU, sem gargalo: só ele não entra no Top 3."""
+    return _registro(
+        sku_pai="P2",
+        sku_filho="F2",
+        categoria_curva="B",
+        cobertura=40.0,
+        receita_faturada=2000.0,
+        buybox_win_rate=0.9,
+        delta_preco=0.0,
+        delta_prazo=0.0,
+        adicao_ao_carrinho=90.0,
+        adicao_de_informacoes_de_envio=85.0,
+        adicao_de_pagamento=80.0,
+        compras_faturadas=75.0,
+        cancelamentos=0.0,
+    )
+
+
 def _executar(llm: object) -> dict:
     return executar(
-        _PortaFalsa((_registro(),)),
+        _PortaFalsa((_registro(), _registro_saudavel())),
         "10024",
         "diagnostico",
         "c1",
@@ -101,23 +124,23 @@ def test_contexto_limita_precisao_do_kpi() -> None:
     """O modelo não recebe o ruído de IEEE 754 — recebe a forma de exibição."""
     llm = _LLMQueEcoa()
     _executar(llm)
-    conversao = llm.contextos[0].kpis["conversao"]
-    assert conversao == round(1 / 54, PRECISAO_KPI)
-    assert conversao != 1 / 54
+    participacao = llm.contextos[0].kpis["participacao_top3"]
+    assert participacao == round(1 / 21, PRECISAO_KPI)
+    assert participacao != 1 / 21
 
 
 def test_redacao_citando_valor_do_contexto_e_aceita() -> None:
     """Regressão do smoke test: antes, esta redação era descartada."""
     estado = _executar(_LLMQueEcoa(forma="contexto"))
     assert "Top recomendações" not in estado["resposta"]
-    assert "taxa de conversão" in estado["resposta"]
+    assert "participação do Top 3" in estado["resposta"]
 
 
 def test_redacao_citando_valor_bruto_tambem_e_aceita() -> None:
     """O conjunto auditado carrega as duas formas; citar a bruta não reprova."""
     estado = _executar(_LLMQueEcoa(forma="bruta"))
     assert "Top recomendações" not in estado["resposta"]
-    assert "0.018377065422352904" in estado["resposta"]
+    assert str(1 / 2100) in estado["resposta"]
 
 
 def test_valor_fora_do_auditado_ainda_cai_no_template() -> None:

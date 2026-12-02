@@ -23,7 +23,13 @@ O motor SHALL avaliar cada SKU filho consolidado contra os guardrails vigentes e
 
 ### Requirement: Gargalo primário segue a ordem de prioridade da constituição
 
-O motor SHALL escolher o gargalo primário aplicando, nesta ordem: ruptura em Curva A, perda de Buy Box, cancelamento alto, atrito de checkout. A presença de 1P SHALL NOT suprimir o gargalo real.
+O motor SHALL escolher o gargalo primário aplicando, nesta ordem: ruptura em
+Curva A, perda de Buy Box, cancelamento alto, atrito de checkout. A presença de
+1P SHALL NOT suprimir o gargalo real e SHALL NOT ser classificada como gargalo.
+
+Um gargalo SHALL ser apontado apenas a partir de insumo medido. Insumo ausente,
+zero ou negativo SHALL resultar em não avaliável, e SHALL NOT ser interpretado
+como ausência de problema.
 
 #### Scenario: Ruptura em Curva A tem precedência
 
@@ -34,11 +40,35 @@ O motor SHALL escolher o gargalo primário aplicando, nesta ordem: ruptura em Cu
 
 - **WHEN** o SKU filho tem 1P ativo e desvio positivo de prazo com Buy Box baixa
 - **THEN** o gargalo primário é logístico
-- **AND** a presença de 1P é registrada como trava da ação de preço, não como gargalo
+- **AND** a presença de 1P não é registrada como gargalo
+
+#### Scenario: 1P ativo como único fato relevante
+
+- **WHEN** o SKU filho tem 1P ativo e nenhum outro gargalo medido
+- **THEN** o diagnóstico não aponta a presença do 1P como gargalo
+- **AND** nenhuma fórmula de impacto é aplicada a ela
+
+#### Scenario: Preço de referência zerado
+
+- **WHEN** o preço de referência vencedor é zero
+- **THEN** o diagnóstico não aponta gargalo de preço
+- **AND** nenhum impacto é estimado a partir dele
+
+#### Scenario: Prazo não medido
+
+- **WHEN** o desvio de prazo está ausente e o preço não é maior que o vencedor
+- **THEN** o diagnóstico não aponta gargalo logístico
+- **AND** o motivo identifica o insumo ausente
 
 ### Requirement: Severidade é derivada dos insumos do gargalo
 
-O diagnóstico SHALL classificar a severidade do gargalo em uma escala ordenada, derivada dos mesmos insumos que determinam o gargalo — cobertura de estoque na ruptura, taxa de vitória e desvio de prazo na Buy Box, taxa de cancelamento e queda de funil. Severidade SHALL NOT ser atribuída sem insumo.
+O diagnóstico SHALL classificar a severidade do gargalo em uma escala ordenada,
+derivada dos mesmos insumos que determinam o gargalo — cobertura de estoque na
+ruptura, taxa de vitória e desvio de prazo na Buy Box, taxa de cancelamento e
+queda de funil. Severidade SHALL NOT ser atribuída sem insumo.
+
+Insumo ausente, zero ou negativo em campo de medição SHALL resultar em
+severidade não avaliável.
 
 #### Scenario: Severidade a partir da cobertura
 
@@ -50,9 +80,21 @@ O diagnóstico SHALL classificar a severidade do gargalo em uma escala ordenada,
 - **WHEN** o insumo que determina a severidade está ausente
 - **THEN** a severidade é não avaliável
 
+#### Scenario: Insumo zerado impede severidade
+
+- **WHEN** o insumo que determina a severidade chega como zero
+- **THEN** a severidade é não avaliável
+- **AND** nenhuma severidade é derivada do zero
+
 ### Requirement: Ação recomendada respeita a trava 1P e a ruptura de Curva A
 
-A ação recomendada SHALL ser redução de preço apenas quando o preço está acima do vencedor, o SKU não tem 1P ativo e não está em ruptura de Curva A. Quando houver 1P ativo ou ruptura em Curva A, a ação SHALL NOT ser redução de preço.
+A ação recomendada SHALL ser redução de preço apenas quando o preço está acima
+do vencedor, o SKU não tem 1P ativo e não está em ruptura de Curva A. Quando
+houver 1P ativo ou ruptura em Curva A, a ação SHALL NOT ser redução de preço.
+
+A ação recomendada e o motivo do diagnóstico SHALL NOT mencionar estoque 1P,
+estoque próprio nem disputa de Buy Box contra a própria Netshoes: a trava é
+interna e silenciosa ao seller.
 
 #### Scenario: Redução de preço permitida
 
@@ -63,7 +105,7 @@ A ação recomendada SHALL ser redução de preço apenas quando o preço está 
 
 - **WHEN** o SKU filho tem 1P ativo
 - **THEN** a ação recomendada não é redução de preço
-- **AND** o diagnóstico sinaliza a presença do 1P
+- **AND** o diagnóstico não menciona a presença do 1P
 
 #### Scenario: Ruptura em Curva A proíbe redução de preço
 
@@ -73,7 +115,14 @@ A ação recomendada SHALL ser redução de preço apenas quando o preço está 
 
 ### Requirement: Impacto financeiro mensal estimado com fórmula declarada
 
-O diagnóstico SHALL expor um impacto financeiro estimado em reais por 30 dias para o gargalo primário, calculado por uma fórmula declarada e determinística a partir dos dados da janela consolidada. O impacto SHALL NOT ser um valor constante por tipo de gargalo.
+O diagnóstico SHALL expor um impacto financeiro estimado em reais por 30 dias
+para o gargalo primário, calculado por uma fórmula declarada e determinística a
+partir dos dados da janela consolidada. O impacto SHALL NOT ser um valor
+constante por tipo de gargalo.
+
+Receita não positiva SHALL NOT produzir impacto: quando a receita faturada da
+janela for ausente, zero ou negativa, o impacto SHALL ser exposto como ausente,
+e SHALL NOT ser apresentado como `R$ 0,00`.
 
 #### Scenario: Impacto derivado da janela
 
@@ -92,9 +141,20 @@ O diagnóstico SHALL expor um impacto financeiro estimado em reais por 30 dias p
 - **THEN** o impacto é exposto como ausente
 - **AND** nenhum valor é inventado
 
+#### Scenario: Receita zerada na janela
+
+- **WHEN** a receita faturada da janela é zero
+- **THEN** o impacto é exposto como ausente
+- **AND** nenhum impacto de valor zero é apresentado como estimativa
+
 ### Requirement: Diagnóstico degrada para não avaliável
 
-Quando o registro é de granularidade `sku_pai` ou quando faltam insumos exigidos pelo guardrail, o diagnóstico SHALL ser marcado como não avaliável e SHALL NOT emitir ação recomendada nem impacto.
+Quando o registro é de granularidade `sku_pai` ou quando faltam insumos exigidos
+pelo guardrail, o diagnóstico SHALL ser marcado como não avaliável e SHALL NOT
+emitir ação recomendada nem impacto.
+
+Cobertura não medida em SKU de Curva A SHALL ser tratada como insumo faltante,
+inclusive quando o valor chega como zero.
 
 #### Scenario: Registro de SKU pai
 
@@ -108,6 +168,12 @@ Quando o registro é de granularidade `sku_pai` ou quando faltam insumos exigido
 - **THEN** o diagnóstico é não avaliável
 - **AND** o motivo identifica o insumo ausente
 
+#### Scenario: Curva A com cobertura zerada
+
+- **WHEN** o consolidado é de Curva A e a cobertura chega como zero
+- **THEN** o diagnóstico é não avaliável
+- **AND** o motivo identifica a cobertura de estoque como não medida
+
 ### Requirement: Diagnóstico é auditável
 
 Cada diagnóstico SHALL carregar os resultados de guardrail que o sustentam, com estado e motivo, de modo que a decisão possa ser reconstruída sem reexecutar o cálculo.
@@ -117,3 +183,53 @@ Cada diagnóstico SHALL carregar os resultados de guardrail que o sustentam, com
 - **WHEN** um diagnóstico é consultado
 - **THEN** os resultados de guardrail aplicados estão disponíveis
 - **AND** cada um traz estado e motivo legível
+
+### Requirement: Delta percentual frente ao vencedor da Buy Box
+
+O diagnóstico SHALL expressar a diferença de preço e de prazo frente à
+referência vencedora da Buy Box como delta percentual, calculado a partir dos
+valores medidos. O diagnóstico SHALL NOT expor o valor absoluto da diferença
+como se fosse percentual, nem converter percentual em reais por suposição.
+
+O delta SHALL ser ausente quando qualquer um dos dois valores que o compõem não
+for medido.
+
+#### Scenario: Preço acima do vencedor
+
+- **WHEN** o preço praticado é 100 e o preço vencedor é 90
+- **THEN** o delta percentual de preço é de 11,1% acima do vencedor
+- **AND** o valor é derivado dos dois preços medidos
+
+#### Scenario: Prazo acima do vencedor
+
+- **WHEN** o prazo praticado é 5 dias e o prazo vencedor é 4 dias
+- **THEN** o delta percentual de prazo é de 25,0% acima do vencedor
+
+#### Scenario: Preço igual ao vencedor
+
+- **WHEN** o preço praticado é igual ao preço vencedor
+- **THEN** o delta percentual de preço é de zero por cento
+- **AND** o valor não é exposto como ausente
+
+#### Scenario: Referência não medida
+
+- **WHEN** o preço ou o prazo vencedor não é medido
+- **THEN** o delta percentual correspondente é ausente
+- **AND** nenhum percentual é estimado
+
+### Requirement: Participação percentual do SKU na receita do seller
+
+O diagnóstico SHALL expor a participação percentual do SKU filho na receita
+faturada do seller na janela, calculada sobre o total de receita da janela. A
+participação SHALL ser ausente quando a receita do seller não for positiva.
+
+#### Scenario: SKU relevante na receita
+
+- **WHEN** o SKU faturou 1.450 e o seller faturou 10.000 na janela
+- **THEN** a participação do SKU na receita é de 14,5%
+
+#### Scenario: Receita do seller zerada
+
+- **WHEN** a receita total da janela é zero
+- **THEN** a participação é ausente
+- **AND** nenhum percentual é derivado de divisão por zero

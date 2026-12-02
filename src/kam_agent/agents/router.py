@@ -154,13 +154,14 @@ def gargalos_por_especialista(especialista: str) -> tuple[TipoGargalo, ...]:
     nessas intenções.
     """
     mapa = {
+        # A presença de estoque próprio saiu daqui na change 014: deixou de ser
+        # gargalo classificado, então não há o que filtrar por ela.
         "diagnostico": (
             TipoGargalo.RUPTURA_CURVA_A,
             TipoGargalo.LOGISTICA_PRAZO_FRETE,
             TipoGargalo.PRECO_ACIMA_CONCORRENTE,
-            TipoGargalo.TRAVA_1P,
         ),
-        "preco": (TipoGargalo.PRECO_ACIMA_CONCORRENTE, TipoGargalo.TRAVA_1P),
+        "preco": (TipoGargalo.PRECO_ACIMA_CONCORRENTE,),
         "estoque": (TipoGargalo.RUPTURA_CURVA_A,),
         "funil": (TipoGargalo.ATRITO_CHECKOUT, TipoGargalo.CANCELAMENTO_ALTO),
     }

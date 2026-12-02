@@ -103,7 +103,7 @@ MAPEAMENTO: tuple[EntradaMapeamento, ...] = (
     EntradaMapeamento("vmd", "view", "vmd_com_estoque_fim_dia", zero_e_ausencia=True),
     EntradaMapeamento("estoque", "fixture", "estoque"),
     EntradaMapeamento("estoque", "view", "qtd_estoque_total_fim_dia"),
-    EntradaMapeamento("cobertura", "fixture", "cobertura"),
+    EntradaMapeamento("cobertura", "fixture", "cobertura", zero_e_ausencia=True),
     EntradaMapeamento("cobertura", "view", "faixa_de_cobertura_fim_dia", zero_e_ausencia=True),
     # Receita e margem.
     EntradaMapeamento("unidades_vendidas", "fixture", "unidades_vendidas"),
@@ -118,14 +118,16 @@ MAPEAMENTO: tuple[EntradaMapeamento, ...] = (
     EntradaMapeamento("margem", "view", "vlr_margem_bruta_nova_dia"),
     EntradaMapeamento("rentabilidade", "fixture", "rentabilidade"),
     # Preço e competitividade.
-    EntradaMapeamento("preco_de", "fixture", "preco_de"),
-    EntradaMapeamento("preco_por", "fixture", "preco_por"),
-    EntradaMapeamento("preco_por", "view", "preco_por_fim_dia"),
-    EntradaMapeamento("preco_1p", "fixture", "preco_1p"),
+    EntradaMapeamento("preco_de", "fixture", "preco_de", zero_e_ausencia=True),
+    EntradaMapeamento("preco_por", "fixture", "preco_por", zero_e_ausencia=True),
+    EntradaMapeamento("preco_por", "view", "preco_por_fim_dia", zero_e_ausencia=True),
+    EntradaMapeamento("preco_1p", "fixture", "preco_1p", zero_e_ausencia=True),
     EntradaMapeamento("delta_preco", "fixture", "delta_preco"),
     EntradaMapeamento("delta_preco", "view", "gap_preco_vs_menor_sku_pct"),
-    EntradaMapeamento("prazo_medio_envio", "fixture", "prazo_medio_envio"),
-    EntradaMapeamento("prazo_medio_envio", "view", "prazo_visto_pond_fim_dia"),
+    EntradaMapeamento("prazo_medio_envio", "fixture", "prazo_medio_envio", zero_e_ausencia=True),
+    EntradaMapeamento(
+        "prazo_medio_envio", "view", "prazo_visto_pond_fim_dia", zero_e_ausencia=True
+    ),
     EntradaMapeamento("delta_prazo", "fixture", "delta_prazo"),
     EntradaMapeamento("delta_prazo", "view", "diff_prazo_vs_menor_sku"),
     EntradaMapeamento("custo_frete", "fixture", "custo_frete"),
@@ -133,10 +135,14 @@ MAPEAMENTO: tuple[EntradaMapeamento, ...] = (
     EntradaMapeamento("tem_1p", "fixture", "tem_1p", numerico=False),
     EntradaMapeamento("tem_1p", "view", "flag_1p_ativo_sku", numerico=False),
     EntradaMapeamento("buybox_win_rate", "fixture", "buybox_win_rate"),
-    EntradaMapeamento("winner_avg_price", "fixture", "winner_avg_price"),
-    EntradaMapeamento("winner_avg_price", "view", None, derivacao=_menor_preco_do_sku),
-    EntradaMapeamento("winner_avg_prazo", "fixture", "winner_avg_prazo"),
-    EntradaMapeamento("winner_avg_prazo", "view", "menor_prazo_visto_sku_dia"),
+    EntradaMapeamento("winner_avg_price", "fixture", "winner_avg_price", zero_e_ausencia=True),
+    EntradaMapeamento(
+        "winner_avg_price", "view", None, derivacao=_menor_preco_do_sku, zero_e_ausencia=True
+    ),
+    EntradaMapeamento("winner_avg_prazo", "fixture", "winner_avg_prazo", zero_e_ausencia=True),
+    EntradaMapeamento(
+        "winner_avg_prazo", "view", "menor_prazo_visto_sku_dia", zero_e_ausencia=True
+    ),
     # Funil.
     EntradaMapeamento("sessoes", "fixture", "sessoes"),
     EntradaMapeamento("sessoes", "view", "sessao_pdp_dia", zero_e_ausencia=True),
