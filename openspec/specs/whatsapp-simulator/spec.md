@@ -17,6 +17,9 @@ oferecendo atalhos para os sellers presentes na base de dados e um campo de
 entrada livre. A escolha SHALL ser enviada como identificador de seller em toda
 mensagem.
 
+Quando o seller escolhido tiver nome de loja conhecido, esse nome SHALL ser
+exibido no cabeçalho do aparelho, junto do identificador usado na chamada.
+
 #### Scenario: Seller escolhido por atalho
 
 - **WHEN** o operador seleciona um dos sellers oferecidos
@@ -67,6 +70,11 @@ distinguível, aplicar formatação básica de quebras de linha e ênfase ao tex
 do agente, e indicar que o agente está respondendo enquanto a chamada ao
 endpoint de conversa está em curso.
 
+As mensagens SHALL ser exibidas dentro da tela do aparelho, em balões com
+indicação de autoria, sobre o fundo de conversa do aplicativo.
+
+O indicador de espera SHALL identificar a agente pelo nome.
+
 A ênfase SHALL reconhecer a marcação `**texto**` — dois asteriscos de cada lado
 — e renderizá-la como negrito, sem deixar asterisco visível no balão.
 
@@ -104,11 +112,25 @@ presente na resposta.
 - **THEN** o asterisco é exibido como texto
 - **AND** nenhuma marcação é aberta
 
+#### Scenario: Indicador nomeia a agente
+
+- **WHEN** a página aguarda a resposta do serviço
+- **THEN** o indicador de espera identifica a Nath como quem está digitando
+
+#### Scenario: Mensagens dentro da tela do aparelho
+
+- **WHEN** uma mensagem do seller ou do agente é exibida
+- **THEN** ela aparece dentro da tela do aparelho
+- **AND** o balão distingue autor e mantém a ênfase aplicada
+
 ### Requirement: Exibição do card visual
 
 Quando a resposta do serviço incluir a imagem do card, a página SHALL exibi-la
 dentro da conversa, e SHALL permitir abri-la em tamanho cheio. Quando a
 resposta não incluir card, a página SHALL exibir a resposta textual normalmente.
+
+A imagem do card SHALL ser exibida na largura útil da tela do aparelho, de modo
+que o conteúdo do card seja legível sem abrir o tamanho cheio.
 
 A página SHALL indicar o especialista que respondeu, quando informado.
 
@@ -128,6 +150,12 @@ A página SHALL indicar o especialista que respondeu, quando informado.
 
 - **WHEN** a resposta informa o especialista que respondeu
 - **THEN** a página exibe essa identificação de forma discreta
+
+#### Scenario: Card na largura da tela do aparelho
+
+- **WHEN** a resposta inclui a imagem do card e a conversa está dentro do aparelho
+- **THEN** a imagem ocupa a largura útil do balão na tela
+- **AND** não é cortada nem ultrapassa a moldura
 
 ### Requirement: Sugestões de início de conversa
 
@@ -188,3 +216,112 @@ inferência SHALL ser o estado inicial.
 - **WHEN** o operador inicia uma nova conversa
 - **THEN** a ocasião volta ao modo automático
 - **AND** o disparo seguinte é inferido pela data
+
+### Requirement: Apresentação da conversa em mockup de smartphone
+
+A página SHALL apresentar a conversa dentro de uma moldura de smartphone
+centralizada, de proporção fixa, com bezel escuro, cantos arredondados, botões
+físicos laterais decorativos, câmera frontal e barra de gesto inferior.
+
+A moldura SHALL NOT ser deformada pelo conteúdo da conversa: a tela do aparelho
+tem dimensão própria, e o conteúdo rola dentro dela.
+
+A tela do aparelho SHALL conter uma barra de status com o horário corrente e
+ícones de sinal, rede sem fio e bateria.
+
+O cabeçalho do aplicativo dentro da tela SHALL identificar a agente pelo nome e
+pelo cargo — **Nath**, Gerente de Contas da **Netshoes** — com avatar, selo de
+verificação e ícones de chamada e menu, e SHALL exibir o nome da loja conectada
+como subtítulo.
+
+Quando o nome da loja não for conhecido, o subtítulo SHALL identificar o seller
+pelo identificador, sem inventar nome de loja.
+
+#### Scenario: Conversa exibida dentro do aparelho
+
+- **WHEN** a página é carregada
+- **THEN** a conversa é apresentada dentro da moldura de um smartphone
+- **AND** a moldura tem proporção de aparelho, independente do conteúdo
+
+#### Scenario: Barra de status com horário corrente
+
+- **WHEN** a página é carregada
+- **THEN** a barra de status exibe o horário do dispositivo
+- **AND** exibe os ícones de sinal, rede sem fio e bateria
+
+#### Scenario: Cabeçalho identifica a Nath
+
+- **WHEN** a página é carregada
+- **THEN** o cabeçalho da tela exibe o nome da Nath e o cargo de Gerente de Contas na Netshoes
+- **AND** exibe avatar, selo de verificação e ícones de chamada e menu
+
+#### Scenario: Loja conectada no cabeçalho
+
+- **WHEN** o operador seleciona um seller cujo nome de loja é conhecido
+- **THEN** o cabeçalho do aparelho exibe o nome da loja como subtítulo
+
+#### Scenario: Seller sem nome de loja conhecido
+
+- **WHEN** o operador informa um seller fora dos atalhos
+- **THEN** o cabeçalho do aparelho identifica o seller pelo identificador
+- **AND** nenhum nome de loja é inventado
+
+#### Scenario: Conversa rola dentro da tela
+
+- **WHEN** a conversa acumula mais mensagens do que cabem na tela do aparelho
+- **THEN** a área de conversa rola dentro da moldura
+- **AND** a moldura mantém a proporção e a barra de composição continua visível
+
+### Requirement: Painel de controles de demonstração
+
+Os controles de operação SHALL ser apresentados em um painel separado da tela do
+aparelho, de modo que a tela do smartphone contenha apenas a conversa.
+
+O painel SHALL reunir, em blocos identificados: a escolha do seller, o disparo
+do contato proativo com a escolha da ocasião comercial, o reinício da conversa e
+as sugestões de mensagem.
+
+O painel SHALL poder ser recolhido e expandido pelo operador, e o estado de
+recolhimento SHALL ser refletido de forma acessível.
+
+O disparo do contato proativo SHALL ser apresentado como ação principal do
+painel.
+
+#### Scenario: Controles fora da tela do aparelho
+
+- **WHEN** a página é carregada
+- **THEN** os controles de seller, ocasião e disparo aparecem no painel
+- **AND** a tela do aparelho contém apenas a conversa e a barra de mensagem
+
+#### Scenario: Painel recolhido
+
+- **WHEN** o operador recolhe o painel
+- **THEN** os controles deixam de ocupar espaço ao lado do aparelho
+- **AND** o estado de recolhimento é refletido de forma acessível
+
+#### Scenario: Sugestões no painel
+
+- **WHEN** o operador aciona uma sugestão do painel
+- **THEN** a conversa é iniciada com aquela mensagem
+- **AND** a mensagem aparece dentro da tela do aparelho
+
+### Requirement: Layout responsivo da demonstração
+
+Em telas largas, o painel e o aparelho SHALL ser dispostos lado a lado. Em telas
+estreitas, SHALL ser empilhados, com o painel acima do aparelho e a proporção do
+aparelho preservada.
+
+A página SHALL NOT exigir rolagem horizontal em nenhuma das disposições.
+
+#### Scenario: Tela larga
+
+- **WHEN** a página é exibida em tela larga
+- **THEN** o painel e o aparelho aparecem lado a lado
+- **AND** o aparelho mantém a proporção
+
+#### Scenario: Tela estreita
+
+- **WHEN** a página é exibida em tela estreita
+- **THEN** o painel e o aparelho são empilhados, com o painel acima
+- **AND** a proporção do aparelho é preservada
+- **AND** não há rolagem horizontal

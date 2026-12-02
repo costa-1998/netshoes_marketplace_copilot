@@ -735,6 +735,23 @@ data)" como padrão. Escolhida uma ocasião, ela vai no corpo do `POST /outreach
 em automático o corpo é omitido e o serviço infere pela data. Os balões
 renderizam `**negrito**` como `<strong>`, que é o marcador que a redação usa.
 
+Desde a change 016 a conversa vive dentro de um **mockup de smartphone**: a
+página é um palco com o aparelho (chassi em CSS, proporção fixa, botões físicos
+decorativos, câmera, barra de gesto) e um **painel lateral recolhível** com os
+controles de demonstração. A tela do aparelho contém a barra de status (relógio
+do dispositivo, sinal, Wi-Fi, bateria), o cabeçalho do WhatsApp Business com a
+Nath (`Nath · Netshoes`, selo de verificação e o nome da loja conectada como
+subtítulo), a conversa e o compositor. Os controles — presets de seller, campo
+livre, ocasião, "Simular contato proativo", "Nova conversa" e as perguntas
+rápidas — ficam no painel, para não competir com a conversa na projeção.
+
+A moldura é **CSS puro**: nenhuma imagem, nenhum CDN, nenhum build — a página
+continua autocontida, e há teste garantindo isso. Todos os ids e seletores do
+simulador foram preservados, de modo que os testes de contrato da 008/015
+seguem valendo sem alteração. O nome da loja no cabeçalho vem do atributo
+`data-nome` dos presets; seller digitado à mão é identificado pelo id, porque
+inventar um nome seria pior que dizer que é um seller por id.
+
 ---
 
 ## 7. Configuração, testes e implantação no GCP
