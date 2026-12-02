@@ -67,6 +67,7 @@ Endpoints:
 | `GET` | `/health` | Backends em uso e dependências indisponíveis |
 | `POST` | `/chat` | Conversa com o copiloto |
 | `POST` | `/outreach` | Contato proativo: a Nath abre a conversa |
+| `GET` | `/simulador` | Demo em mockup de smartphone, com painel de controles |
 | `GET` | `/simulador` | Página de demonstração (com o botão "Contato proativo") |
 
 O `POST /chat` recebe `{"mensagem": "..."}`. O seller **nunca** vem do corpo: use o header
