@@ -12,11 +12,14 @@ from kam_agent.apresentacao import (
     formatar_moeda,
     formatar_percentual,
     gmv_agregado,
+    identidade_produto,
     nome_exibicao,
     participacao_top3,
     unidades_agregadas,
 )
-from kam_agent.ports.renderer_port import CardViewModel, RecomendacaoCard
+from kam_agent.domain.agrupamento import agrupar_recomendacoes, severidade_do_grupo
+from kam_agent.domain.enums import Severidade
+from kam_agent.ports.renderer_port import AcaoCard, CardViewModel, ItemAcaoCard
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +61,10 @@ def montar_view_model(estado: dict) -> CardViewModel | None:
 
     Não calcula negócio: apenas formata o que já veio consolidado. Devolve
     ``None`` quando não há recomendações.
+
+    A partir da 015 o card é por **ação agrupada** (D3): três SKUs com o mesmo
+    ajuste viram um bloco com os três produtos e o impacto somado, e cada
+    produto é identificado por ``Nome (SKU)`` (D1).
     """
     recomendacoes = estado.get("recomendacoes") or ()
     if not recomendacoes:
@@ -66,16 +73,32 @@ def montar_view_model(estado: dict) -> CardViewModel | None:
     seller = estado.get("seller")
     consolidados = estado.get("consolidados") or ()
 
+    nomes = {
+        (c.sku_filho or c.sku_pai): c.nome_produto
+        for c in consolidados
+        if (c.sku_filho or c.sku_pai) and c.nome_produto
+    }
+    severidades = _severidades_por_sku(estado)
+
     cards = tuple(
-        RecomendacaoCard(
-            severidade=_rotulo_severidade(rec, estado),
-            cor_severidade=_cor_severidade(rec, estado),
-            sku_filho=rec.sku_filho or rec.sku_pai,
-            gargalo=_ROTULO_GARGALO.get(rec.gargalo.value, rec.gargalo.value),
-            acao=_ROTULO_ACAO.get(rec.tipo.value, rec.tipo.value),
-            impacto_formatado=_moeda(rec.impacto_financeiro_estimado),
+        AcaoCard(
+            severidade=_rotulo_severidade_do_grupo(acao, severidades),
+            cor_severidade=_cor_severidade_do_grupo(acao, severidades),
+            acao=_ROTULO_ACAO.get(acao.tipo.value, acao.tipo.value),
+            gargalo=_ROTULO_GARGALO.get(acao.gargalo_principal.value, acao.gargalo_principal.value),
+            itens=tuple(
+                ItemAcaoCard(
+                    produto=identidade_produto(nomes.get(item.identidade), item.identidade),
+                    sku=item.identidade,
+                    impacto_formatado=(_moeda(item.impacto) if item.impacto is not None else "—"),
+                )
+                for item in acao.itens
+            ),
+            impacto_combinado_formatado=(
+                _moeda(acao.impacto_combinado) if acao.impacto_combinado is not None else None
+            ),
         )
-        for rec in recomendacoes
+        for acao in agrupar_recomendacoes(recomendacoes)
     )
 
     return CardViewModel(
@@ -94,7 +117,7 @@ def montar_view_model(estado: dict) -> CardViewModel | None:
         # loja dele sem expor a régua.
         unidades_formatadas=_unidades(unidades_agregadas(consolidados)),
         participacao_top3_formatada=_percentual(participacao_top3(consolidados, recomendacoes)),
-        recomendacoes=cards,
+        acoes=cards,
     )
 
 
@@ -106,21 +129,31 @@ def _unidades(valor: float | None) -> str:
     return f"{inteiro:,}".replace(",", ".")
 
 
-def _severidade_da_rec(rec, estado: dict) -> str:
-    """Busca a severidade do diagnóstico correspondente à recomendação."""
-    for diagnostico in estado.get("diagnosticos") or ():
-        if diagnostico.sku_filho == rec.sku_filho and diagnostico.sku_pai == rec.sku_pai:
-            return diagnostico.severidade.value
-    return "nao_avaliavel"
+def _severidades_por_sku(estado: dict) -> dict[str, Severidade]:
+    """Identidade do SKU → severidade do diagnóstico correspondente."""
+    return {
+        (d.sku_filho or d.sku_pai): d.severidade
+        for d in (estado.get("diagnosticos") or ())
+        if d.sku_filho or d.sku_pai
+    }
 
 
-def _rotulo_severidade(rec, estado: dict) -> str:
-    return _severidade_da_rec(rec, estado).upper()
+def _severidade_da_acao(acao, severidades: dict[str, Severidade]) -> str:
+    """Severidade do grupo: a mais grave entre os itens (D3/015).
+
+    Usar a do primeiro item faria a ação parecer mais leve do que o pior caso
+    que ela contém.
+    """
+    return severidade_do_grupo(acao, severidades).value
 
 
-def _cor_severidade(rec, estado: dict) -> str:
+def _rotulo_severidade_do_grupo(acao, severidades: dict[str, Severidade]) -> str:
+    return _severidade_da_acao(acao, severidades).upper()
+
+
+def _cor_severidade_do_grupo(acao, severidades: dict[str, Severidade]) -> str:
     padrao = COR_POR_SEVERIDADE["nao_avaliavel"]
-    return COR_POR_SEVERIDADE.get(_severidade_da_rec(rec, estado), padrao)
+    return COR_POR_SEVERIDADE.get(_severidade_da_acao(acao, severidades), padrao)
 
 
 def _ambiente_jinja():

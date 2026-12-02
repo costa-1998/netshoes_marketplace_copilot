@@ -10,7 +10,7 @@ from kam_agent.adapters.card_renderer import (
     PlaywrightCardRenderer,
     chromium_disponivel,
 )
-from kam_agent.ports.renderer_port import CardViewModel, RecomendacaoCard
+from kam_agent.ports.renderer_port import AcaoCard, CardViewModel, ItemAcaoCard
 
 
 def _view_model() -> CardViewModel:
@@ -20,14 +20,20 @@ def _view_model() -> CardViewModel:
         gmv_formatado="R$ 12.345,67",
         unidades_formatadas="1.204",
         participacao_top3_formatada="32,00%",
-        recomendacoes=(
-            RecomendacaoCard(
+        acoes=(
+            AcaoCard(
                 severidade="CRITICA",
                 cor_severidade="#d92d20",
-                sku_filho="F1",
-                gargalo="Ruptura de estoque (Curva A)",
                 acao="Repor estoque",
-                impacto_formatado="R$ 1.000,00",
+                gargalo="Ruptura de estoque (Curva A)",
+                itens=(
+                    ItemAcaoCard(
+                        produto="Caneca Térmica (F1)",
+                        sku="F1",
+                        impacto_formatado="R$ 1.000,00",
+                    ),
+                ),
+                impacto_combinado_formatado="R$ 1.000,00",
             ),
         ),
     )

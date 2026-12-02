@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from kam_agent.ports.renderer_port import CardViewModel, RecomendacaoCard, RendererPort
+from kam_agent.ports.renderer_port import AcaoCard, CardViewModel, ItemAcaoCard, RendererPort
 
 
 class _StubValido:
@@ -37,17 +37,25 @@ def test_view_model_rejeita_campo_extra() -> None:
         )
 
 
-def test_recomendacao_card_e_frozen() -> None:
+def test_acao_card_e_frozen() -> None:
     import pytest
     from pydantic import ValidationError
 
-    card = RecomendacaoCard(
+    card = AcaoCard(
         severidade="ALTA",
         cor_severidade="#dc6803",
-        sku_filho="F1",
         gargalo="Ruptura",
         acao="Repor",
-        impacto_formatado="R$ 100,00",
+        itens=(ItemAcaoCard(produto="Caneca (F1)", sku="F1", impacto_formatado="R$ 100,00"),),
     )
     with pytest.raises(ValidationError):
-        card.sku_filho = "F2"  # type: ignore[misc]
+        card.acao = "Outra"  # type: ignore[misc]
+
+
+def test_item_acao_card_e_frozen() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    item = ItemAcaoCard(produto="Caneca (F1)", sku="F1", impacto_formatado="R$ 100,00")
+    with pytest.raises(ValidationError):
+        item.sku = "F2"  # type: ignore[misc]

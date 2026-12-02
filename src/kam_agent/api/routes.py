@@ -6,7 +6,7 @@ import logging
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Body, Depends, Header, Request, Response
 
 from kam_agent.adapters.adk_llm import vertex_ai_disponivel
 from kam_agent.adapters.bigquery_adapter import bigquery_disponivel
@@ -24,6 +24,7 @@ from kam_agent.api.dependencies import (
 from kam_agent.api.schemas import (
     GargaloResumo,
     RequisicaoChat,
+    RequisicaoOutreach,
     RespostaChat,
     RespostaHealth,
     RespostaOutreach,
@@ -232,6 +233,7 @@ def chat(
 def outreach(
     request: Request,
     response: Response,
+    requisicao: RequisicaoOutreach | None = Body(default=None),
     porta_dados: SellerDataPort = Depends(obter_porta_dados),
     sessao: SessionStorePort = Depends(obter_porta_sessao),
     renderer: RendererPort | None = Depends(obter_porta_renderer),
@@ -243,6 +245,10 @@ def outreach(
 
     Reusa as quatro regras de resolução de sessão do chat — inclusive a recusa
     de sessão de outro seller — e não altera o contrato de ``POST /chat``.
+
+    O corpo é opcional (D6/015): sem ele, o comportamento é o da 013 e a
+    ocasião comercial é inferida pela data. Com ele, a ocasião informada
+    prevalece.
     """
     correlation_id = request.headers.get("X-Correlation-Id", str(uuid.uuid4()))
     chave_sessao, id_seller = _resolver_sessao(sessao, x_sessao, x_seller)
@@ -256,6 +262,7 @@ def outreach(
         settings=settings,
         renderer=renderer,
         correlation_id=correlation_id,
+        ocasiao=requisicao.ocasiao if requisicao is not None else None,
     )
 
     response.headers["X-Sessao"] = chave_sessao
@@ -267,4 +274,5 @@ def outreach(
         sessao_id=chave_sessao,
         gargalos_resumo=[GargaloResumo(**g) for g in contato.gargalos_resumo()],
         card_png_base64=contato.card_png_base64,
+        ocasiao=contato.ocasiao,
     )

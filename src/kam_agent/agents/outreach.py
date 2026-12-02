@@ -40,6 +40,7 @@ from kam_agent.agents.proativo import (
 from kam_agent.agents.router import gargalos_por_especialista
 from kam_agent.config import Settings
 from kam_agent.domain.aggregation import JANELA_PADRAO_DIAS, consolidar_janela
+from kam_agent.domain.calendario_comercial import OcasaoComercial, resolver_ocasiao
 from kam_agent.domain.diagnostic_engine import diagnosticar_catalogo
 from kam_agent.domain.guardrails import consolidar_top3
 from kam_agent.domain.models import Recomendacao
@@ -76,6 +77,11 @@ class ContatoProativo:
         self.correlation_id = correlation_id
         self.id_seller = id_seller
 
+    @property
+    def ocasiao(self) -> str | None:
+        """Ocasião comercial aplicada ao plano (D6/015)."""
+        return self.plano.get("ocasiao")
+
     def gargalos_resumo(self) -> list[dict[str, Any]]:
         """Resumo dos gargalos apresentados, para o cliente tipado."""
         return [
@@ -107,7 +113,10 @@ def _diagnostico_do_seller(
     recomendacoes = [
         Recomendacao(
             tipo=d.acao_recomendada,
-            impacto_financeiro_estimado=d.impacto_mensal_estimado or 0.0,
+            # ``None`` continua ``None`` (D2/014): o ``or 0.0`` transformava
+            # "não medido" em "zero" e contaminava o impacto combinado
+            # da ação agrupada (D3/015).
+            impacto_financeiro_estimado=d.impacto_mensal_estimado,
             justificativa=d.motivo,
             sku_pai=d.sku_pai,
             sku_filho=d.sku_filho,
@@ -150,6 +159,12 @@ def _contexto_do_contato(plano: dict[str, Any], seller: Any, id_seller: str) -> 
         mensagem="contato proativo",
         modo="proativo",
         gargalos_proativos=gargalos_do_plano(plano),
+        ocasiao_comercial=plano.get("ocasiao"),
+        # O modelo precisa ver o produto sazonal para citá-lo: instrução no
+        # prompt não basta se o dado não estiver no contexto (D3/014).
+        produtos_sazonais=tuple(
+            str(s.get("produto") or "") for s in (plano.get("produtos_sazonais") or ())
+        ),
     )
 
 
@@ -241,15 +256,20 @@ def iniciar_contato_proativo(
     renderer: RendererPort | None = None,
     modelo_injetado: Any = None,
     correlation_id: str | None = None,
+    ocasiao: OcasaoComercial | None = None,
 ) -> ContatoProativo:
     """Executa o contato proativo e grava o plano na sessão (design D2).
 
     ``sessao`` é o armazenamento já resolvido pela rota, e ``id_seller`` é o
     seller autenticado — nunca vem do corpo da requisição.
+
+    ``ocasiao`` é opcional (D6/015): informada, prevalece; ausente, é inferida
+    pela data de referência.
     """
     settings = settings or Settings()
     data_referencia = data_referencia or date.today()
     correlation_id = correlation_id or str(uuid.uuid4())
+    ocasiao_efetiva = resolver_ocasiao(data_referencia, ocasiao)
 
     seller, consolidados, diagnosticos, top3 = _diagnostico_do_seller(
         porta, id_seller, data_referencia
@@ -261,6 +281,7 @@ def iniciar_contato_proativo(
         top3,
         data_referencia,
         kpis=_kpis_do_plano(consolidados),
+        ocasiao=ocasiao_efetiva.value if ocasiao_efetiva is not None else None,
     )
 
     contexto = _contexto_do_contato(plano, seller, id_seller)

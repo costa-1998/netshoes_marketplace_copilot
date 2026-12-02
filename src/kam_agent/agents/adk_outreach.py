@@ -119,10 +119,19 @@ def instrucao_proativo(ctx: Any) -> str:
 
 
 def _resumo_gargalos(plano: dict[str, Any]) -> str:
-    """Lista textual dos gargalos, para a instrução do modelo."""
+    """Lista textual dos gargalos, para a instrução do modelo.
+
+    O produto vem como ``Nome (SKU)`` (D1/015): a instrução já mostra a forma
+    que a redação deve usar, e o modelo tende a copiar o que lê.
+    """
+    from kam_agent.apresentacao import identidade_produto
+
     linhas: list[str] = []
     for gargalo in plano.get("gargalos") or ():
-        produto = gargalo.get("nome_produto") or gargalo.get("sku_filho") or gargalo.get("sku_pai")
+        produto = identidade_produto(
+            gargalo.get("nome_produto"),
+            gargalo.get("sku_filho") or gargalo.get("sku_pai"),
+        )
         impacto = gargalo.get("impacto_mensal_estimado")
         linhas.append(
             f"- [{gargalo.get('ordem')}] {gargalo.get('gargalo')} em {produto} "

@@ -20,7 +20,12 @@ from kam_agent.agents.contexto import (
     RedacaoResposta,
 )
 from kam_agent.agents.router import ESPECIALISTA_PADRAO, rotear
-from kam_agent.apresentacao import FICHA_INDISPONIVEL, ficha_tecnica
+from kam_agent.apresentacao import (
+    FICHA_INDISPONIVEL,
+    enfatizar,
+    ficha_tecnica,
+    identidade_produto,
+)
 
 if TYPE_CHECKING:
     from google.adk.models.llm_request import LlmRequest
@@ -87,12 +92,16 @@ def redigir_por_template(contexto: ContextoRedacao) -> str:
 
     linhas: list[str] = []
 
-    if contexto.recomendacoes:
+    # Ação agrupada primeiro (D3/015): o mock precisa produzir o mesmo tipo de
+    # texto do modelo real — uma orientação por ação, não uma por SKU.
+    descricoes = _descricoes_das_acoes(contexto)
+
+    if descricoes:
         saudacao = f"Olá, {contexto.nome_seller}!" if contexto.nome_seller else "Olá!"
         linhas.append(saudacao)
         linhas.append("")
         linhas.append("Estas são as recomendações prioritárias para o seu catálogo:")
-        linhas.extend(f"{i}. {texto}" for i, texto in enumerate(contexto.recomendacoes, start=1))
+        linhas.extend(f"{i}. {texto}" for i, texto in enumerate(descricoes, start=1))
     else:
         linhas.append(
             "Nenhuma recomendação elegível para este seller no período. "
@@ -103,7 +112,45 @@ def redigir_por_template(contexto: ContextoRedacao) -> str:
         linhas.append("")
         linhas.append(contexto.detalhe_preco)
 
+    if contexto.ascensoes:
+        linhas.append("")
+        linhas.append("Oportunidades de crescimento:")
+        linhas.extend(
+            f"- {ascensao.produto}: {'; '.join(ascensao.sinais)}."
+            for ascensao in contexto.ascensoes
+        )
+
     return "\n".join(linhas)
+
+
+def _descricoes_das_acoes(contexto: ContextoRedacao) -> tuple[str, ...]:
+    """Linhas de ação agrupada; recai nas recomendações soltas sem agrupamento.
+
+    O mock e o fallback do grafo usam a mesma regra: quando o contexto já traz
+    o agrupamento, ele manda; senão, a lista antiga evita perder conteúdo em
+    contextos construídos à mão (testes, turnos de aprofundamento).
+    """
+    if contexto.acoes_agrupadas:
+        return tuple(_linha_da_acao(acao) for acao in contexto.acoes_agrupadas)
+    return tuple(contexto.recomendacoes)
+
+
+def _linha_da_acao(acao) -> str:
+    """Uma ação agrupada em linha, com produtos e impacto combinado."""
+    produtos = " e ".join(enfatizar(item.produto) for item in acao.itens)
+    linha = f"{acao.acao} — {produtos} ({acao.gargalo})."
+    if acao.quantidade > 1:
+        individuos = "; ".join(
+            f"{item.produto}: {enfatizar(item.impacto_formatado)}/mês"
+            if item.impacto_formatado
+            else f"{item.produto}: impacto não estimado"
+            for item in acao.itens
+        )
+        linha += f" Impacto individual: {individuos}."
+    if acao.impacto_combinado_formatado:
+        rotulo = "Juntos" if acao.quantidade > 1 else "Impacto estimado"
+        linha += f" {rotulo}: {enfatizar(acao.impacto_combinado_formatado)}/mês."
+    return linha
 
 
 def _redigir_catalogo(contexto: ContextoRedacao) -> str:
@@ -113,10 +160,10 @@ def _redigir_catalogo(contexto: ContextoRedacao) -> str:
 
     linhas = ["Seus produtos de maior receita no período:"]
     for posicao, sku in enumerate(contexto.skus[:5], start=1):
-        nome = sku.nome or sku.sku
         receita = sku.gmv_formatado or ""
         estoque = f", estoque {int(sku.estoque)} un." if sku.estoque is not None else ""
-        linhas.append(f"{posicao}. {nome} — SKU {sku.sku}: {receita}{estoque}")
+        produto = identidade_produto(sku.nome, sku.sku)
+        linhas.append(f"{posicao}. {produto}: {enfatizar(receita)}{estoque}")
     return "\n".join(linhas)
 
 

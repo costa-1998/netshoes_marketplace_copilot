@@ -157,3 +157,59 @@ def test_chat_aprofunda_o_gargalo_escolhido(cliente: TestClient, porta: _PortaFa
     assert turno.status_code == 200
     assert porta.leituras == leituras_apos_contato, "o aprofundamento não pode reler a origem"
     assert "Caneca" in turno.json()["resposta"]
+
+
+# --- Ocasião comercial (change 015, design D6) -----------------------------
+
+
+def test_outreach_sem_corpo_infere_a_ocasiao_pela_data(cliente: TestClient) -> None:
+    """Sem corpo, o comportamento é o da 013: a ocasião vem da data."""
+    from kam_agent.domain.calendario_comercial import ocasiao_para_data
+
+    corpo = cliente.post("/outreach", headers={"X-Seller-Id": "10026"}).json()
+    esperada = ocasiao_para_data(date.today())
+    assert corpo["ocasiao"] == (esperada.value if esperada is not None else None)
+
+
+def test_outreach_aceita_ocasiao_informada(
+    cliente: TestClient, memoria: MemorySessionStore
+) -> None:
+    corpo = cliente.post(
+        "/outreach",
+        json={"ocasiao": "black_friday"},
+        headers={"X-Seller-Id": "10026"},
+    ).json()
+    assert corpo["ocasiao"] == "black_friday"
+    plano = memoria.ler(corpo["sessao_id"], "10026")[CHAVE_PROATIVO]
+    assert plano["ocasiao"] == "black_friday"
+
+
+def test_ocasiao_explicita_prevalece_sobre_a_data(cliente: TestClient) -> None:
+    """O operador do simulador precisa poder testar Black Friday em junho."""
+    corpo = cliente.post(
+        "/outreach",
+        json={"ocasiao": "dia_das_maes"},
+        headers={"X-Seller-Id": "10026"},
+    ).json()
+    assert corpo["ocasiao"] == "dia_das_maes"
+
+
+def test_ocasiao_invalida_e_rejeitada(cliente: TestClient, porta: _PortaFalsa) -> None:
+    resposta = cliente.post(
+        "/outreach",
+        json={"ocasiao": "carnaval"},
+        headers={"X-Seller-Id": "10026"},
+    )
+    assert resposta.status_code == 422
+    assert porta.leituras == 0, "ocasião inválida não pode disparar o contato"
+
+
+def test_corpo_vazio_continua_valendo_como_ausente(cliente: TestClient) -> None:
+    resposta = cliente.post("/outreach", json={}, headers={"X-Seller-Id": "10026"})
+    assert resposta.status_code == 200
+
+
+def test_outreach_abre_com_a_apresentacao_da_nath(cliente: TestClient) -> None:
+    texto = cliente.post("/outreach", headers={"X-Seller-Id": "10026"}).json()["resposta"]
+    assert "**Nath**" in texto
+    assert "**Gerente de Contas**" in texto

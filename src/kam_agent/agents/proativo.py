@@ -23,14 +23,19 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
 from kam_agent.agents.contexto import GargaloNoContexto
 from kam_agent.apresentacao import (
+    ROTULO_ACAO,
     ROTULO_GARGALO,
+    enfatizar,
     formatar_moeda,
     formatar_percentual,
+    frase_ajuste_percentual,
+    identidade_produto,
     nome_exibicao,
 )
 from kam_agent.domain.diagnostic_engine import DiagnosticoSKU
@@ -52,9 +57,27 @@ CHAVE_PROATIVO = "proativo"
 #: Gargalo escolhido pelo seller no turno de aprofundamento (design D5).
 CHAVE_GARGALO_FOCO = "gargalo_foco"
 
-#: Limite de brevidade da mensagem proativa (design D4). Acima disso a redação
-#: é descartada: uma abertura longa não é lida no WhatsApp.
+#: Limite de brevidade do **corpo** da mensagem proativa (design D4). Acima
+#: disso a redação é descartada: uma abertura longa não é lida no WhatsApp.
+#:
+#: A partir da 015 o limite vale sobre o corpo, sem o preâmbulo fixo de
+#: apresentação: a Nath nunca deve perder um gargalo só para caber o próprio
+#: nome.
 LIMITE_CARACTERES_PROATIVO = 700
+
+#: Limite total, com o preâmbulo de apresentação incluído (D7/015).
+LIMITE_TOTAL_PROATIVO = 800
+
+#: Apresentação fixa da abertura (D7/015). Montada em código, e não pedida ao
+#: modelo: quando a redação reprova e cai no fallback, a primeira impressão não
+#: pode desaparecer.
+APRESENTACAO_NATH = "Oi, {nome}! Aqui é a **Nath**, sua **Gerente de Contas** na **Netshoes**."
+
+
+def apresentacao_nath(nome: str | None) -> str:
+    """Preâmbulo de apresentação da Nath (D7/015)."""
+    return APRESENTACAO_NATH.format(nome=(nome or "sua loja"))
+
 
 #: Quantos gargalos a abertura apresenta, no máximo (spec proactive-outreach).
 MAX_GARGALOS_ABERTURA = 3
@@ -142,7 +165,7 @@ def _estrategia(
     nome = _produto_do_consolidado(consolidado) if consolidado else None
     # "de {alvo}", e não "do {alvo}": o nome do produto pode ser feminino
     # ("Caneca"), e a frase não pode depender do gênero do item.
-    alvo = f"{nome} (SKU {identidade})" if nome else f"SKU {identidade}"
+    alvo = identidade_produto(nome, identidade)
     impacto = diagnostico.impacto_mensal_estimado
 
     linhas: list[str] = []
@@ -153,7 +176,9 @@ def _estrategia(
         if consolidado is not None and consolidado.cobertura is not None:
             linhas.append(f"A cobertura atual é de {_decimal(consolidado.cobertura)} dias.")
     elif gargalo is TipoGargalo.LOGISTICA_PRAZO_FRETE:
-        linhas.append(f"Ajuste frete e prazo de {alvo}: o problema aqui é entrega, não preço.")
+        linhas.append(
+            f"Ajuste {enfatizar('frete e prazo')} de {alvo}: o problema aqui é entrega, não preço."
+        )
         if consolidado is not None and consolidado.buybox_win_rate is not None:
             linhas.append(
                 f"Você vence a Buy Box em {formatar_percentual(consolidado.buybox_win_rate)} "
@@ -166,14 +191,20 @@ def _estrategia(
         delta_preco = diagnostico.delta_percentual_preco
         if delta_preco is not None:
             linhas.append(_frase_delta(delta_preco, "o preço vencedor"))
-        if simulacao is not None and simulacao.preco_projetado is not None:
-            linhas.append(
-                f"Reduza o preço de {alvo} até {formatar_moeda(simulacao.preco_projetado)}."
-            )
+        # A simulação decide se o corte é autorizado; o percentual de ajuste
+        # (D4/015) só é emitido quando ela aprova — quem manda continua sendo
+        # o guardrail, e a razão da recusa não é explicada ao seller.
+        aprovado = simulacao is not None and simulacao.preco_projetado is not None
+        frase_ajuste = frase_ajuste_percentual(delta_preco, autorizado=aprovado)
+        if frase_ajuste:
+            linhas.append(frase_ajuste)
+        if aprovado:
+            alvo_do_preco = enfatizar(formatar_moeda(simulacao.preco_projetado))
+            linhas.append(f"Reduza o preço de {alvo} até {alvo_do_preco}.")
             if simulacao.preco_piso is not None:
                 linhas.append(
-                    f"Não desça abaixo de {formatar_moeda(simulacao.preco_piso)}: é o piso que "
-                    "ainda compensa para você."
+                    f"Não desça abaixo de {enfatizar(formatar_moeda(simulacao.preco_piso))}: "
+                    "é o piso que ainda compensa para você."
                 )
         else:
             linhas.append(
@@ -192,13 +223,13 @@ def _estrategia(
         linhas.append(f"Corrija o gargalo de {alvo}.")
 
     if impacto is not None:
-        linhas.append(f"Impacto estimado: {formatar_moeda(impacto)}/mês.")
+        linhas.append(f"Impacto estimado: {enfatizar(formatar_moeda(impacto))}/mês.")
 
     participacao = diagnostico.participacao_receita
     if participacao is not None:
         linhas.append(
-            f"Esse item é responsável por {formatar_percentual(participacao)} da receita "
-            "do período."
+            f"Esse item é responsável por {enfatizar(formatar_percentual(participacao))} "
+            "da receita do período."
         )
     return tuple(linhas)
 
@@ -246,12 +277,17 @@ def montar_plano(
     data_referencia: date,
     *,
     kpis: Mapping[str, float] | None = None,
+    ocasiao: str | None = None,
 ) -> dict[str, Any]:
     """Monta o plano serializável do contato proativo (design D2).
 
     Recebe o resultado do diagnóstico determinístico e o Top 3 já consolidado.
     O plano guarda, por gargalo apresentado: o diagnóstico, a recomendação, o
     consolidado de origem, a simulação de preço e a estratégia detalhada.
+
+    A partir da 015 registra também a ocasião comercial e os produtos sazonais
+    destacados (D6), de modo que o turno de aprofundamento saiba em que
+    contexto a conversa começou.
     """
     por_sku = {c.sku_filho or c.sku_pai: c for c in consolidados}
     por_gargalo_sku = {(d.sku_filho or d.sku_pai): d for d in diagnosticos if d.avaliado}
@@ -288,6 +324,7 @@ def montar_plano(
             }
         )
 
+    sazonais = _produtos_sazonais_do_plano(consolidados, ocasiao)
     nome = nome_exibicao(seller)
     plano: dict[str, Any] = {
         "data_referencia": data_referencia.isoformat(),
@@ -295,11 +332,45 @@ def montar_plano(
         "nome_fantasia": getattr(seller, "nome_fantasia", None),
         "nome_seller": getattr(seller, "nome_seller", None),
         "kpis": dict(kpis or {}),
+        "ocasiao": ocasiao,
+        "produtos_sazonais": sazonais,
         "gargalos": gargalos,
     }
-    plano["mensagem_fallback"] = texto_proativo(nome, gargalos_do_plano(plano))
+    plano["mensagem_fallback"] = texto_proativo(
+        nome,
+        gargalos_do_plano(plano),
+        ocasiao=ocasiao,
+        sazonais=[s["produto"] for s in sazonais],
+    )
     plano["valores_auditados"] = list(valores_auditados_do_plano(plano))
     return plano
+
+
+def _produtos_sazonais_do_plano(
+    consolidados: Sequence[SkuFilhoConsolidado], ocasiao: str | None
+) -> list[dict[str, Any]]:
+    """Produtos com aderência à ocasião, no formato serializável (D6/015)."""
+    if not ocasiao:
+        return []
+    from kam_agent.domain.calendario_comercial import OcasaoComercial, produtos_sazonais
+
+    try:
+        enum = OcasaoComercial(ocasiao)
+    except ValueError:
+        return []
+
+    return [
+        {
+            "sku_pai": produto.sku_pai,
+            "sku_filho": produto.sku_filho,
+            "produto": identidade_produto(produto.nome_produto, produto.identidade),
+            "nome_produto": produto.nome_produto,
+            "categoria": produto.categoria,
+            "termos": list(produto.termos),
+            "receita": produto.receita,
+        }
+        for produto in produtos_sazonais(consolidados, enum)
+    ]
 
 
 def gargalos_do_plano(plano: Mapping[str, Any] | None) -> tuple[GargaloNoContexto, ...]:
@@ -341,47 +412,143 @@ def _rotulo_do_gargalo(gargalo: GargaloNoContexto) -> str:
     return _ROTULO_POR_TIPO.get(gargalo.gargalo, gargalo.gargalo)
 
 
-def texto_proativo(nome: str, gargalos: Iterable[GargaloNoContexto]) -> str:
-    """Mensagem de abertura determinística, no tom da Nath (design D4).
+def _rotulo_da_acao(gargalo: GargaloNoContexto) -> str:
+    """Rótulo da ação do gargalo — a chave do agrupamento na abertura (D3/015)."""
+    acao = gargalo.acao or ""
+    return ROTULO_ACAO.get(acao, acao) or _rotulo_do_gargalo(gargalo)
 
-    Sempre termina no gancho de escolha e cabe no limite de brevidade: se não
-    couber, corta gargalos do fim da lista — nunca trunca frase no meio.
+
+@dataclass(frozen=True, slots=True)
+class _GrupoDeGargalos:
+    """Gargalos da abertura que pedem a mesma ação (D3/015).
+
+    Três itens com o mesmo ajuste viram **um** comando com os três produtos. O
+    impacto combinado fica ausente quando algum item não foi medido: somar o
+    não medido como zero apresentaria um total que o dado não sustenta.
     """
-    lista = list(gargalos)
 
-    if not lista:
-        return (
-            f"Oi, {nome}! Tudo bem? Olhei a sua loja no período e não vi gargalo "
-            "acionável: estoque, preço e prazo estão dentro do que dá para chamar "
-            "de saudável. Quer que eu te mostre o desempenho por produto para a "
-            "gente achar espaço de crescimento?"
-        )
+    acao: str
+    gargalos: tuple[GargaloNoContexto, ...]
 
-    abertura = (
-        f"Oi, {nome}! Tudo bem? Dei uma olhada na sua loja e separei o que mais "
-        "está custando dinheiro agora:"
+    @property
+    def impacto_combinado(self) -> float | None:
+        impactos = [g.impacto_estimado for g in self.gargalos]
+        if any(i is None for i in impactos):
+            return None
+        return float(sum(i for i in impactos if i is not None))
+
+    @property
+    def impacto_formatado(self) -> str | None:
+        combinado = self.impacto_combinado
+        return formatar_moeda(combinado) if combinado is not None else None
+
+
+def _agrupar_gargalos(gargalos: Sequence[GargaloNoContexto]) -> tuple[_GrupoDeGargalos, ...]:
+    """Agrupa a abertura por ação, preservando a ordem de apresentação."""
+    grupos: dict[str, list[GargaloNoContexto]] = {}
+    for gargalo in gargalos:
+        grupos.setdefault(_rotulo_da_acao(gargalo), []).append(gargalo)
+    return tuple(
+        _GrupoDeGargalos(acao=acao, gargalos=tuple(itens)) for acao, itens in grupos.items()
     )
 
-    for quantidade in range(min(len(lista), MAX_GARGALOS_ABERTURA), 0, -1):
+
+def texto_proativo(
+    nome: str,
+    gargalos: Iterable[GargaloNoContexto],
+    *,
+    ocasiao: str | None = None,
+    sazonais: Iterable[str] = (),
+) -> str:
+    """Mensagem de abertura determinística, no tom da Nath (design D4).
+
+    Sempre começa com a apresentação da Nath (D7/015) e termina no gancho de
+    escolha. O limite de brevidade vale sobre o **corpo**: a apresentação é
+    fixa e não pode ser a razão de um gargalo ser cortado.
+    """
+    lista = list(gargalos)
+    preambulo = apresentacao_nath(nome)
+    contexto_sazonal = _frase_ocasiao(ocasiao, sazonais)
+
+    if not lista:
+        corpo = (
+            "Tudo bem? Olhei a sua loja no período e não vi gargalo acionável: "
+            "estoque, preço e prazo estão dentro do que dá para chamar de saudável. "
+            "Quer que eu te mostre o desempenho por produto para a gente achar "
+            "espaço de crescimento?"
+        )
+        if contexto_sazonal:
+            corpo = f"{contexto_sazonal} {corpo}"
+        return f"{preambulo}\n\n{corpo}"
+
+    abertura = "Dei uma olhada na sua loja e separei o que mais está custando dinheiro agora:"
+    if contexto_sazonal:
+        abertura = f"{contexto_sazonal} {abertura}"
+
+    # Uma linha por **ação**, não por SKU (D3/015): dois itens com o mesmo
+    # ajuste viram um comando só, com os dois produtos e o impacto somado.
+    grupos = _agrupar_gargalos(lista)
+
+    for quantidade in range(min(len(grupos), MAX_GARGALOS_ABERTURA), 0, -1):
         linhas = [abertura, ""]
-        for posicao, gargalo in enumerate(lista[:quantidade], start=1):
-            produto = gargalo.produto or gargalo.sku or "seu produto"
-            impacto = (
-                f" — {gargalo.impacto_formatado}/mês em risco" if gargalo.impacto_formatado else ""
-            )
-            linhas.append(f"{posicao}. {produto}: {_rotulo_do_gargalo(gargalo)}{impacto}.")
+        for posicao, grupo in enumerate(grupos[:quantidade], start=1):
+            linhas.append(f"{posicao}. {_linha_do_grupo(grupo)}")
         linhas.extend(["", GANCHO_FINAL])
-        texto = "\n".join(linhas)
-        if len(texto) <= LIMITE_CARACTERES_PROATIVO:
-            return texto
+        corpo = "\n".join(linhas)
+        if len(corpo) <= LIMITE_CARACTERES_PROATIVO:
+            return f"{preambulo}\n\n{corpo}"
 
     # Um único gargalo já passou do limite: encurta a frase, sem perder o gancho.
     gargalo = lista[0]
-    produto = gargalo.produto or gargalo.sku or "seu produto"
-    return (
-        f"Oi, {nome}! Achei um gargalo na sua loja: {produto} — "
-        f"{_rotulo_do_gargalo(gargalo)}. Quer que eu detalhe esse primeiro?"
+    produto = identidade_produto(gargalo.produto, gargalo.sku)
+    corpo = (
+        f"Achei um gargalo na sua loja: {produto} — {_rotulo_do_gargalo(gargalo)}. "
+        "Quer que eu detalhe esse primeiro?"
     )
+    return f"{preambulo}\n\n{corpo}"
+
+
+def _linha_do_grupo(grupo: _GrupoDeGargalos) -> str:
+    """Uma linha da abertura: ação, produtos e impacto (individual ou somado)."""
+    produtos = " e ".join(enfatizar(identidade_produto(g.produto, g.sku)) for g in grupo.gargalos)
+    impacto = grupo.impacto_formatado
+    if impacto:
+        return f"{grupo.acao} de {produtos} — {enfatizar(impacto)}/mês em risco."
+
+    individuos = "; ".join(
+        f"{identidade_produto(g.produto, g.sku)}: {enfatizar(g.impacto_formatado)}/mês"
+        for g in grupo.gargalos
+        if g.impacto_formatado
+    )
+    if individuos:
+        return f"{grupo.acao} de {produtos} — {individuos}."
+    return f"{grupo.acao} de {produtos}."
+
+
+def _frase_ocasiao(ocasiao: str | None, sazonais: Iterable[str]) -> str:
+    """Frase de contexto comercial da abertura (D6/015).
+
+    Sem ocasião, ou sem produto sazonal, não há frase: anunciar "Black Friday"
+    sem um produto que se beneficie dela seria gancho vazio.
+    """
+    if not ocasiao:
+        return ""
+    from kam_agent.domain.calendario_comercial import ROTULO_OCASIAO, OcasaoComercial
+
+    try:
+        rotulo = ROTULO_OCASIAO.get(OcasaoComercial(ocasiao))
+    except ValueError:
+        return ""
+    if not rotulo:
+        return ""
+
+    produtos = [identidade for identidade in sazonais if identidade]
+    if not produtos:
+        # Sem produto aderente, anunciar a data é gancho vazio: "estamos na
+        # Black Friday" não diz ao seller o que fazer com isso.
+        return ""
+    lista = ", ".join(enfatizar(produto) for produto in produtos)
+    return f"Estamos em {rotulo}, e {lista} tem tudo para aproveitar o pico de procura."
 
 
 def texto_proativo_deterministico(plano: Mapping[str, Any] | None) -> str:
