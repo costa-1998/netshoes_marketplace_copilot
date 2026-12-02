@@ -21,15 +21,18 @@ from kam_agent.api.dependencies import obter_porta_dados, obter_porta_sessao, ob
 from kam_agent.config import Settings
 from kam_agent.ports.seller_data import DadosSeller
 
-PRESETS = ("10024", "10026", "11562", "14861", "30844")
+#: Atalhos da página (change 017, design D4): sellers com volume na
+#: ``seller_sku_sales_V1``. Os nomes são os de exibição — nome de marca, já
+#: formatado, nunca razão social nem documento.
+PRESETS = ("10024", "7863", "1202", "14272", "17036")
 
 #: Nomes de loja que a página conhece pelos presets (design D3).
 NOMES_PRESET = (
-    "Mary Jane Calçados",
-    "Futebol Shop Oficial",
-    "Canguri Bikes",
-    "Shihan Artigos Esportivos",
-    "Use Best Fit",
+    "Mary Jane",
+    "Ativa Esportes",
+    "First Down",
+    "Supergui Esportes",
+    "Sportlins",
 )
 
 OCASIOES = (
@@ -299,3 +302,31 @@ def test_scroll_reancora_quando_o_card_carrega(html: str) -> None:
     """A imagem chega depois do scroll inicial: sem reancorar, o card corta."""
     trecho = _entre(html, 'img.className = "card-img"', "if (corpo.especialista)")
     assert 'addEventListener("load", rolarParaFim)' in trecho
+
+
+# --- Presets com dado real (change 017, design D4) ------------------------
+
+
+def test_presets_apontam_para_sellers_com_volume_na_v1() -> None:
+    """11562 e 14861 saíram: não têm nenhuma linha na ``seller_sku_sales_V1``.
+
+    Um atalho que abre conversa sem dado faz a demo parecer quebrada — e a
+    causa (seller ausente da origem) não aparece na tela.
+    """
+    assert PRESETS == ("10024", "7863", "1202", "14272", "17036")
+    assert "11562" not in PRESETS
+    assert "14861" not in PRESETS
+
+
+def test_nomes_dos_presets_nao_trazem_razao_social_nem_documento(html: str) -> None:
+    from kam_agent.apresentacao import contem_documento_fiscal
+
+    for nome in NOMES_PRESET:
+        assert not contem_documento_fiscal(nome), nome
+        assert "LTDA" not in nome.upper(), nome
+        assert "EIRELI" not in nome.upper(), nome
+
+
+def test_preset_exibe_o_identificador_e_o_nome_de_marca(html: str) -> None:
+    for seller, nome in zip(PRESETS, NOMES_PRESET, strict=True):
+        assert f"{seller} · {nome}" in html, (seller, nome)

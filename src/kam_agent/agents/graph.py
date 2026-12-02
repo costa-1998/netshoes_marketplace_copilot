@@ -545,10 +545,23 @@ def _valores_auditados(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> 
             if formatado is not None:
                 valores.extend(_numeros_de_formatado(formatado))
         # Nomes de produto carregam número ("3 Peças", "1200ml", "Aro 29"). Se o
-        # modelo cita o nome, esses dígitos aparecem na redação e reprovariam o
-        # texto — são parte do nome auditado, não valor calculado.
+    # modelo cita o nome, esses dígitos aparecem na redação e reprovariam o
+    # texto — são parte do nome auditado, não valor calculado.
+    nomes_do_catalogo = _nomes_do_catalogo(estado)
+    for sku in _skus_relevantes(estado):
         if sku.nome:
             valores.extend(_numeros_de_formatado(sku.nome))
+
+    # Os SKUs do Top 3 também são nomeados na redação, e o produto deles pode
+    # não estar entre os mais relevantes por receita. Sem esta varredura, citar
+    # "Gel-Cumulus **28**" reprovava a redação por "número inventado" — o 28 é
+    # do nome, não uma estimativa. Só aparece com catálogo real: as fixtures não
+    # tinham dígito em nome de produto.
+    for recomendacao in top3:
+        identidade = recomendacao.sku_filho or recomendacao.sku_pai
+        nome = nomes_do_catalogo.get(identidade)
+        if nome:
+            valores.extend(_numeros_de_formatado(nome))
 
     return tuple(valores)
 
@@ -686,7 +699,10 @@ def _contexto_redacao(estado: EstadoAgente, top3: tuple[Recomendacao, ...]) -> C
 
     return ContextoRedacao(
         nome_seller=getattr(seller, "nome_seller", None),
-        nome_fantasia=getattr(seller, "nome_fantasia", None),
+        #: Nome de exibição, não o ``nome_fantasia`` cru: o cadastro real traz
+        #: razão social e CPF nessa coluna (change 017, design D3). O LLM só vê
+        #: o que pode escrever ao seller.
+        nome_fantasia=nome_exibicao(seller),
         kpis=kpis,
         recomendacoes=tuple(_descrever_recomendacao(r, _nomes_do_catalogo(estado)) for r in top3),
         detalhe_preco=_detalhe_preco(estado.get("simulacao_preco")),

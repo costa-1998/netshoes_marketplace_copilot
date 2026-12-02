@@ -93,8 +93,9 @@ def test_defaults_do_bigquery_apontam_para_ambiente_provisionado(
     settings = Settings()
     assert settings.gcp_project_id == "pdia0024"
     assert settings.bq_dataset == "netshoes_marketplace_copiloto"
-    assert settings.bq_table_master == "seller_master"
-    assert settings.bq_table_sales == "seller_sku_sales"
+    # Change 017: a origem é a tabela publicada, não o conjunto de protótipo.
+    assert settings.bq_table_master == "seller_master_V1"
+    assert settings.bq_table_sales == "seller_sku_sales_V1"
 
 
 def test_gcp_project_id_aceita_nome_novo(monkeypatch: pytest.MonkeyPatch) -> None:

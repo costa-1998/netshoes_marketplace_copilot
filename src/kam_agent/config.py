@@ -52,8 +52,12 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GCP_PROJECT_ID", "BQ_PROJECT_ID"),
     )
     bq_dataset: str = "netshoes_marketplace_copiloto"
-    bq_table_master: str = "seller_master"
-    bq_table_sales: str = "seller_sku_sales"
+    #: Tabelas oficiais em uso (change 017). As ``_V1`` são as tabelas
+    #: publicadas: 4.060 sellers e 107.159 linhas de performance, contra os 5
+    #: sellers do conjunto de protótipo. As versões sem sufixo continuam
+    #: existindo no dataset, mas deixaram de ser a origem do copiloto.
+    bq_table_master: str = "seller_master_V1"
+    bq_table_sales: str = "seller_sku_sales_V1"
     bq_location: str = "US"
 
     memory_backend: BackendMemoria = "memory"

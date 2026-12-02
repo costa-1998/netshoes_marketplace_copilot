@@ -38,6 +38,7 @@ from kam_agent.agents.proativo import (
     texto_proativo_deterministico,
 )
 from kam_agent.agents.router import gargalos_por_especialista
+from kam_agent.apresentacao import nome_exibicao
 from kam_agent.config import Settings
 from kam_agent.domain.aggregation import JANELA_PADRAO_DIAS, consolidar_janela
 from kam_agent.domain.calendario_comercial import OcasaoComercial, resolver_ocasiao
@@ -153,7 +154,8 @@ def _contexto_do_contato(plano: dict[str, Any], seller: Any, id_seller: str) -> 
     """Contexto auditado que o redator proativo enxerga."""
     return ContextoRedacao(
         nome_seller=getattr(seller, "nome_seller", None),
-        nome_fantasia=getattr(seller, "nome_fantasia", None),
+        #: Nome de exibição, não o ``nome_fantasia`` cru (change 017, design D3).
+        nome_fantasia=nome_exibicao(seller),
         kpis=dict(plano.get("kpis") or {}),
         intencao=INTENCAO_PROATIVO,
         mensagem="contato proativo",

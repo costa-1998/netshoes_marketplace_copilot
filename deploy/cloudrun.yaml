@@ -28,8 +28,8 @@ ambiente:
   GCP_PROJECT_ID: pdia0024
   GOOGLE_CLOUD_PROJECT: pdia0024
   BQ_DATASET: netshoes_marketplace_copiloto
-  BQ_TABLE_MASTER: seller_master
-  BQ_TABLE_SALES: seller_sku_sales
+  BQ_TABLE_MASTER: seller_master_V1
+  BQ_TABLE_SALES: seller_sku_sales_V1
   BQ_LOCATION: US
   LLM_BACKEND: vertexai
   GCP_LOCATION: us-central1
@@ -44,7 +44,7 @@ ambiente:
 # Permissões que a service account precisa no projeto.
 permissoes_necessarias:
   - "roles/datastore.user"      # ler e escrever sessões no Firestore
-  - "roles/bigquery.dataViewer" # ler seller_master e seller_sku_sales
+  - "roles/bigquery.dataViewer" # ler seller_master_V1 e seller_sku_sales_V1
   - "roles/bigquery.jobUser"    # executar consultas
   - "roles/aiplatform.user"     # chamar o Vertex AI
 

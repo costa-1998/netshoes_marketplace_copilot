@@ -115,8 +115,15 @@ curl -s -X POST http://127.0.0.1:8000/chat \
 
 As tabelas do ambiente provisionado são:
 
-- `pdia0024.netshoes_marketplace_copiloto.seller_master` (9 colunas)
-- `pdia0024.netshoes_marketplace_copiloto.seller_sku_sales` (36 colunas)
+- `pdia0024.netshoes_marketplace_copiloto.seller_master_V1` (10 colunas, 4.060 sellers)
+- `pdia0024.netshoes_marketplace_copiloto.seller_sku_sales_V1` (36 colunas, 107.159 linhas)
+
+A `_V1` é a tabela publicada e é a origem padrão desde a change 017. Ela difere
+das tabelas de protótipo em três pontos, todos tratados no mapeamento:
+`prazo_medio_envio` → `prazo_medio_de_envio`, `taxa_conversao` →
+`taxa_de_conversao`, e as colunas percentuais (`percentual_de_comissao`,
+`rentabilidade`, `taxa_de_conversao`, `buybox_win_rate`) vêm em pontos e são
+normalizadas para fração na leitura.
 
 Configuração (defaults já apontam para elas):
 
@@ -124,8 +131,8 @@ Configuração (defaults já apontam para elas):
 DW_BACKEND=bigquery
 GCP_PROJECT_ID=pdia0024          # BQ_PROJECT_ID ainda é aceito como alias
 BQ_DATASET=netshoes_marketplace_copiloto
-BQ_TABLE_MASTER=seller_master
-BQ_TABLE_SALES=seller_sku_sales
+BQ_TABLE_MASTER=seller_master_V1
+BQ_TABLE_SALES=seller_sku_sales_V1
 BQ_LOCATION=US
 ```
 
@@ -147,9 +154,11 @@ serviço.
 
 ### Teste de integração real
 
-Compara as duas origens campo a campo (registros, `seller_master`,
-diagnóstico consolidado e Top 3) para o seller `10024`. Pula sozinho quando
-`DW_BACKEND` não é `bigquery`, quando faltam as fixtures ou quando não há ADC:
+Verifica as invariantes da leitura real da `_V1` para o seller `7863`:
+percentual chega ao domínio em fração, nenhum diagnóstico tem impacto negativo,
+o guardrail de rentabilidade reprova ao menos uma simulação (prova que não está
+desligado pela escala) e o gargalo logístico é classificável. Pula sozinho
+quando `DW_BACKEND` não é `bigquery` ou quando não há ADC:
 
 ```bash
 DW_BACKEND=bigquery .venv/bin/pytest tests/integration/test_bigquery_equivalencia.py -v
@@ -348,6 +357,24 @@ for d in diagnosticar_catalogo_do_seller(porta, {'id_seller': '10024'}, date(202
   Consumidor) e cruza categoria e nome dos SKUs para destacar os produtos com maior potencial
   no pico de procura. `POST /outreach` aceita `{"ocasiao": "..."}` opcional, que prevalece
   sobre a data.
+
+### Dados reais e tom da Nath (change 017)
+
+- **Origem é a tabela publicada** — `seller_master_V1` e `seller_sku_sales_V1` (4.060 sellers,
+  107.159 linhas). Duas colunas mudam de nome na V1 e são mapeadas explicitamente:
+  `prazo_medio_de_envio` e `taxa_de_conversao`.
+- **Unidade percentual normalizada na leitura** — a V1 entrega percentual em pontos; o domínio
+  trabalha em fração. A escala é declarada por coluna (`EntradaMapeamento.escala`), nunca
+  inferida do valor. Sem isso, o piso de rentabilidade fica inoperante e o gargalo logístico
+  deixa de disparar.
+- **Nome da loja é marca, nunca razão social nem documento** — `apresentacao.nome_exibicao`
+  prefere o nome fantasia quando ele é nome de marca, rejeita documento fiscal (contando
+  dígitos, para pegar o mascarado) e marcador societário, e cai para o nome do seller. Nos
+  4.060 sellers reais, nenhum nome exibido traz documento ou razão social.
+- **Tom da Nath documentado e verificado** — `docs/TOM_NATH_NETSHOES.md` é a referência;
+  `validar_tom_da_redacao` reprova vocabulário proibido e abreviação informal na saída do
+  modelo, com correspondência sensível a caixa para não colidir com nome de produto.
+- **Presets do simulador com dado real** — `10024`, `7863`, `1202`, `14272` e `17036`.
 
 ## Qualidade
 
