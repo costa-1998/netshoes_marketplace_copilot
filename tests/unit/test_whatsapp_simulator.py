@@ -19,10 +19,11 @@ from kam_agent.api.dependencies import obter_porta_dados, obter_porta_sessao, ob
 from kam_agent.config import Settings
 from kam_agent.ports.seller_data import DadosSeller
 
-#: Ids presentes no seller_master da base (design D7). Literais, sem tocar as
-#: fixtures em disco: o teste unitário não pode depender delas (ver
-#: test_unit_tests_sem_fixtures.py).
-PRESETS = ("10024", "10026", "11562", "14861", "30844")
+#: Ids dos atalhos da página. Desde a 017 eles apontam para sellers com volume
+#: real na ``seller_sku_sales_V1``: 11562 e 14861 saíram por não terem nenhuma
+#: linha na tabela oficial, e os quatro novos têm centenas de SKUs com gargalo.
+#: Literais, sem tocar as fixtures em disco (ver test_unit_tests_sem_fixtures.py).
+PRESETS = ("10024", "7863", "1202", "14272", "17036")
 
 
 class _PortaFalsa:

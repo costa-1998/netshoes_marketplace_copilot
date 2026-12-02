@@ -53,7 +53,10 @@ def test_consultivo_mantem_persona_e_guardrails() -> None:
     """Persona da Nath (013) sem afrouxar regra inegociável nem vazar métrica (014)."""
     texto = carregar(PROMPT_CONSULTIVO)
     assert "Nath" in texto
-    assert "nome fantasia" in texto.lower()
+    # Change 017: o nome que abre a conversa é o de marca da loja — o campo
+    # ``nome_fantasia`` do cadastro real é razão social em 60% dos casos.
+    assert "nome de marca" in texto.lower()
+    assert "TOM_NATH_NETSHOES.md" in texto, "as diretrizes de tom são a referência"
     assert "ANTIVAGUIDÃO" in texto
     assert "CAIXA PRETA" in texto
     assert "plano_gargalo" in texto, "aprofundamento precisa estar instruído"

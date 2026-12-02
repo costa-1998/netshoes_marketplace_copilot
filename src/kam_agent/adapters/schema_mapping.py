@@ -4,9 +4,10 @@ Três vocabulários convivem nesta tabela, cada entrada declarando sua
 ``origem``:
 
 - ``fixture`` — nomes do CSV em ``tests/fixtures/``;
-- ``bigquery`` — as tabelas ``seller_master`` e ``seller_sku_sales`` do
-  ambiente provisionado, que usam **os mesmos nomes de coluna do CSV**
-  (design D1 da change 004);
+- ``bigquery`` — as tabelas ``seller_master_V1`` e ``seller_sku_sales_V1`` do
+  ambiente provisionado (change 017). A V1 usa a maioria dos nomes do CSV, mas
+  renomeia duas colunas de percentual — por isso a origem declara entradas
+  adicionais em vez de espelhar a fixture (design D1);
 - ``view`` — o DW histórico, com nomes como ``vlr_receita_liquida_nova_dia``.
   Mantido porque está coberto por teste, mas a view não existe hoje.
 
@@ -25,6 +26,22 @@ Origem = Literal["fixture", "bigquery", "view"]
 #: Tolerância para resíduo de ponto flutuante.
 TOLERANCIA_NUMERICA = 1e-9
 
+#: Colunas cuja semântica é percentual. O domínio trabalha em fração (``0.2377``
+#: = 23,77%): é a unidade que ``PISO_RENTABILIDADE``, ``BUYBOX_WIN_RATE_MINIMO``
+#: e ``delta_percentual`` esperam.
+#:
+#: A tabela ``_V1`` entrega essas colunas em **pontos** (``23.77``). A conversão
+#: é declarada por coluna — ``EntradaMapeamento.escala`` — e nunca inferida do
+#: valor: um percentual legítimo de 100% (fração ``1.0``) é indistinguível de
+#: 1% em pontos, e adivinhar escala é o mesmo erro que a 014 proíbe para
+#: ``0``/``NULL``.
+COLUNAS_PERCENTUAIS: frozenset[str] = frozenset(
+    {"percentual_de_comissao", "rentabilidade", "taxa_conversao", "buybox_win_rate"}
+)
+
+#: Escala da origem ``bigquery`` para coluna percentual: pontos → fração.
+ESCALA_PONTOS_PARA_FRACAO = 0.01
+
 
 @dataclass(frozen=True, slots=True)
 class EntradaMapeamento:
@@ -36,6 +53,9 @@ class EntradaMapeamento:
     derivacao: Callable[[Mapping[str, Any]], Any] | None = None
     zero_e_ausencia: bool = False
     numerico: bool = True
+    #: Fator aplicado ao valor lido, antes da regra de zero-como-ausência.
+    #: ``0.01`` converte pontos percentuais em fração (design D2 da 017).
+    escala: float = 1.0
 
 
 def _texto(valor: Any) -> str | None:
@@ -125,6 +145,14 @@ MAPEAMENTO: tuple[EntradaMapeamento, ...] = (
     EntradaMapeamento("delta_preco", "fixture", "delta_preco"),
     EntradaMapeamento("delta_preco", "view", "gap_preco_vs_menor_sku_pct"),
     EntradaMapeamento("prazo_medio_envio", "fixture", "prazo_medio_envio", zero_e_ausencia=True),
+    #: A V1 renomeia a coluna (``prazo_medio_de_envio``). Sem esta entrada o
+    #: campo fica ausente e todo diagnóstico logístico vira não avaliável.
+    EntradaMapeamento(
+        "prazo_medio_envio",
+        "bigquery",
+        "prazo_medio_de_envio",
+        zero_e_ausencia=True,
+    ),
     EntradaMapeamento(
         "prazo_medio_envio", "view", "prazo_visto_pond_fim_dia", zero_e_ausencia=True
     ),
@@ -156,12 +184,28 @@ MAPEAMENTO: tuple[EntradaMapeamento, ...] = (
     EntradaMapeamento("compras_faturadas", "view", "pedido_pdp_dia", zero_e_ausencia=True),
     EntradaMapeamento("cancelamentos", "fixture", "cancelamentos"),
     EntradaMapeamento("taxa_conversao", "fixture", "taxa_conversao"),
+    #: A V1 renomeia a coluna (``taxa_de_conversao``) e a entrega em pontos.
+    #: A entrada explícita precisa declarar a escala: ela não passa pela
+    #: derivação automática que aplica ``ESCALA_PONTOS_PARA_FRACAO``.
+    EntradaMapeamento(
+        "taxa_conversao",
+        "bigquery",
+        "taxa_de_conversao",
+        escala=ESCALA_PONTOS_PARA_FRACAO,
+    ),
     EntradaMapeamento("taxa_conversao", "view", "taxa_conversao_pdp_dia"),
 )
 
-#: Origem ``bigquery``: as tabelas do ambiente provisionado usam os mesmos
-#: nomes de coluna do CSV, então o vocabulário é idêntico ao da fixture
-#: (design D1). Derivada da tabela canônica para não divergir dela.
+#: Campos que a origem ``bigquery`` declara por conta própria, porque a tabela
+#: ``_V1`` renomeia a coluna (design D1 da 017). A derivação automática abaixo
+#: os ignora: duas entradas para o mesmo campo tornariam a conversão dependente
+#: da ordem da tabela.
+_CAMPOS_RENOMEADOS_NA_V1: frozenset[str] = frozenset({"prazo_medio_envio", "taxa_conversao"})
+
+#: Origem ``bigquery``: a tabela ``_V1`` usa os mesmos nomes de coluna do CSV,
+#: exceto pelas duas renomeadas acima, declaradas explicitamente. Derivada da
+#: tabela canônica para não divergir dela, com a escala percentual aplicada às
+#: colunas que a V1 entrega em pontos (design D2 da 017).
 MAPEAMENTO += tuple(
     EntradaMapeamento(
         campo=entrada.campo,
@@ -170,9 +214,12 @@ MAPEAMENTO += tuple(
         derivacao=entrada.derivacao,
         zero_e_ausencia=entrada.zero_e_ausencia,
         numerico=entrada.numerico,
+        escala=(
+            ESCALA_PONTOS_PARA_FRACAO if entrada.coluna in COLUNAS_PERCENTUAIS else entrada.escala
+        ),
     )
     for entrada in MAPEAMENTO
-    if entrada.origem == "fixture"
+    if entrada.origem == "fixture" and entrada.campo not in _CAMPOS_RENOMEADOS_NA_V1
 )
 
 
@@ -221,6 +268,11 @@ def converter_registro(colunas: Mapping[str, Any], origem: Origem) -> dict[str, 
 
         if entrada.numerico:
             normalizado: Any = _float(valor)
+            # A escala é aplicada antes da regra de zero-como-ausência: a
+            # coluna já vem na unidade do domínio quando a regra decide se o
+            # zero é medição (design D2 da 017).
+            if normalizado is not None and entrada.escala != 1.0:
+                normalizado = normalizado * entrada.escala
             if normalizado == 0.0 and entrada.zero_e_ausencia:
                 normalizado = None
         elif entrada.campo == "tem_1p":

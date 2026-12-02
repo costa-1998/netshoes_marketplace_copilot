@@ -70,16 +70,36 @@ def test_conversao_fixture_traduz_linha_completa() -> None:
 
 
 def test_bigquery_cobre_os_mesmos_campos_que_a_fixture() -> None:
-    """As tabelas provisionadas usam os mesmos nomes de coluna do CSV."""
+    """A V1 serve todo campo que a fixture serve (change 017).
+
+    Igualdade de campos, continência de colunas: a V1 renomeia duas colunas de
+    percentual, então o vocabulário da origem é maior — o do domínio não muda.
+    """
     campos_fixture = {e.campo for e in entradas_por_origem("fixture")}
     campos_bigquery = {e.campo for e in entradas_por_origem("bigquery")}
     assert campos_bigquery == campos_fixture
 
 
-def test_bigquery_usa_as_mesmas_colunas_que_a_fixture() -> None:
+#: As duas colunas que a ``_V1`` renomeia (change 017). O campo do domínio é o
+#: mesmo; o nome na origem muda.
+_RENOMEADAS_NA_V1 = {
+    "prazo_medio_envio": "prazo_medio_de_envio",
+    "taxa_conversao": "taxa_de_conversao",
+}
+
+
+def test_bigquery_usa_as_mesmas_colunas_da_fixture_trocando_as_renomeadas() -> None:
+    """A V1 difere da fixture exatamente nas duas colunas que ela renomeia."""
     colunas_fixture = {e.coluna for e in entradas_por_origem("fixture")}
     colunas_bigquery = {e.coluna for e in entradas_por_origem("bigquery")}
-    assert colunas_bigquery == colunas_fixture
+    esperado = (colunas_fixture - set(_RENOMEADAS_NA_V1)) | set(_RENOMEADAS_NA_V1.values())
+    assert colunas_bigquery == esperado
+
+
+@pytest.mark.parametrize(("antiga", "nova"), sorted(_RENOMEADAS_NA_V1.items()))
+def test_coluna_renomeada_na_v1_alimenta_o_campo_da_fixture(antiga: str, nova: str) -> None:
+    """A linha da V1 preenche o campo do domínio que a fixture preenche."""
+    assert antiga in converter_registro({nova: "7.5"}, "bigquery")
 
 
 def test_bigquery_nao_carrega_derivacao_da_view() -> None:

@@ -329,6 +329,9 @@ def montar_plano(
     plano: dict[str, Any] = {
         "data_referencia": data_referencia.isoformat(),
         "nome_exibicao": nome,
+        #: O nome fantasia cru fica no plano para o cadastro reconstruído; quem
+        #: é escrito ao seller é ``nome_exibicao``, que já passou pelo filtro de
+        #: razão social e documento (change 017, design D3).
         "nome_fantasia": getattr(seller, "nome_fantasia", None),
         "nome_seller": getattr(seller, "nome_seller", None),
         "kpis": dict(kpis or {}),
@@ -780,15 +783,16 @@ def _seller_do_plano(plano: Mapping[str, Any]) -> SellerMaster | None:
     O plano guarda o nome de exibição e o nome do seller justamente para que o
     aprofundamento não precise reler o cadastro — e a saudação continue
     dizendo o nome da loja, não "Olá!".
+
+    O cadastro é montado com o **nome de exibição** no lugar do fantasia, e não
+    com o valor cru: ``nome_exibicao`` já resolveu razão social e documento, e
+    reconstruir o cadastro com o dado bruto reabriria o caminho para a Nath
+    cumprimentar o seller pelo CPF (change 017, design D3).
     """
-    nome = plano.get("nome_seller") or plano.get("nome_exibicao")
+    nome = plano.get("nome_exibicao") or plano.get("nome_seller")
     if not nome:
         return None
-    return SellerMaster(
-        id_seller="",
-        nome_seller=str(nome),
-        nome_fantasia=plano.get("nome_fantasia"),
-    )
+    return SellerMaster(id_seller="", nome_seller=str(nome))
 
 
 def reconstruir_do_plano(estado: Mapping[str, Any]) -> dict[str, Any]:

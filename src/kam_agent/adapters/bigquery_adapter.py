@@ -20,7 +20,11 @@ from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
-from kam_agent.adapters.schema_mapping import converter_registro
+from kam_agent.adapters.schema_mapping import (
+    COLUNAS_PERCENTUAIS,
+    ESCALA_PONTOS_PARA_FRACAO,
+    converter_registro,
+)
 from kam_agent.domain.exceptions import FonteDeDadosIndisponivel, IdentificadorInvalido
 from kam_agent.domain.models import PerformanceSKU, SellerMaster
 from kam_agent.ports.seller_data import DadosSeller
@@ -215,12 +219,24 @@ class BigQuerySellerAdapter:
         return PerformanceSKU(**campos)
 
     def _master(self, linha: Mapping[str, Any]) -> SellerMaster:
-        """Converte uma linha de ``seller_master`` (9 colunas) em ``SellerMaster``."""
+        """Converte uma linha de ``seller_master_V1`` em ``SellerMaster``.
+
+        As colunas percentuais do cadastro passam pela mesma escala dos
+        registros de performance: a ``_V1`` entrega ``rentabilidade``,
+        ``taxa_conversao`` e ``percentual_de_comissao`` em pontos, e o domínio
+        lê fração (design D2 da 017).
+        """
         campos: dict[str, Any] = {}
         for nome in SellerMaster.model_fields:
             valor = _valor_coluna(linha, nome)
             if nome in _CAMPOS_NUMERICOS_MASTER:
-                campos[nome] = None if valor is None else float(valor)
+                if valor is None:
+                    campos[nome] = None
+                    continue
+                numero = float(valor)
+                if nome in COLUNAS_PERCENTUAIS:
+                    numero *= ESCALA_PONTOS_PARA_FRACAO
+                campos[nome] = numero
             else:
                 texto = None if valor is None else str(valor).strip()
                 campos[nome] = texto or None

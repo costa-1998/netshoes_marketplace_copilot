@@ -12,6 +12,8 @@ nascem aqui e não devem nascer em outro lugar para virar texto.
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Iterable
 
 #: Rótulo de exibição por gargalo (card e redação).
@@ -319,19 +321,133 @@ def frase_acao_agrupada(
 #: Nome neutro quando a origem não traz nome fantasia nem nome do seller.
 NOME_NEUTRO = "sua loja"
 
+#: Quantidade de dígitos a partir da qual o texto é documento fiscal. CPF tem
+#: 11 e CNPJ 14; o corte em 8 deixa margem para documento truncado.
+#:
+#: A contagem é feita sobre a **projeção só de dígitos**, e não sobre o texto
+#: original: 379 dos 794 nomes com documento no cadastro real vêm mascarados
+#: (``65.188.028 Diogo Coelho da Cruz``), e um padrão de sequência contígua
+#: deixaria todos passarem. Nome de marca legítimo não chega a 8 dígitos.
+_MINIMO_DIGITOS_DOCUMENTO = 8
+
+#: Marcadores de razão social e de denominação de atividade. Nome fantasia com
+#: um deles é cadastro empresarial, não a marca que o seller reconhece.
+#: Correspondência por palavra inteira, sem acento, para "ME" não casar
+#: "MELISSA" nem "COMERCIO" deixar de casar "COMÉRCIO".
+_MARCADORES_RAZAO_SOCIAL: frozenset[str] = frozenset(
+    {
+        "ltda",
+        "eireli",
+        "me",
+        "epp",
+        "sa",
+        "limitada",
+        "comercio",
+        "comercial",
+        "industria",
+        "distribuidora",
+        "importadora",
+        "exportadora",
+    }
+)
+
+#: Palavras que permanecem em caixa alta ao formatar o nome de marca: são
+#: siglas, não palavras. Abaixo de 3 letras o Title Case destruiria a marca.
+_TAMANHO_MAXIMO_SIGLA = 2
+
+#: Conectivos portugueses de duas letras. Sem esta lista, "JESSICA DE ALMEIDA
+#: MORAIS" viraria "Jessica DE Almeida Morais" — a sigla preservada aqui seria
+#: uma preposição, não uma marca.
+_CONECTIVOS: frozenset[str] = frozenset(
+    {"de", "da", "do", "das", "dos", "e", "a", "o", "as", "os", "em", "no", "na"}
+)
+
+
+def contem_documento_fiscal(texto: str | None) -> bool:
+    """True quando o texto carrega documento fiscal, mascarado ou não.
+
+    Conta dígitos em vez de procurar sequência contígua: ``65.188.028`` tem
+    dois pontos no meio e ainda é CPF.
+    """
+    return sum(c.isdigit() for c in (texto or "")) >= _MINIMO_DIGITOS_DOCUMENTO
+
+
+def _marcadores(texto: str) -> set[str]:
+    """Palavras do texto normalizadas sem acento e em minúsculas."""
+    decomposto = unicodedata.normalize("NFD", texto or "")
+    sem_acento = "".join(c for c in decomposto if unicodedata.category(c) != "Mn")
+    return {palavra.lower() for palavra in re.findall(r"[A-Za-zÀ-ÿ]+", sem_acento)}
+
+
+def nome_de_marca(valor: str | None) -> str | None:
+    """Devolve o valor se ele for nome de marca; ``None`` caso contrário.
+
+    Um nome fantasia do cadastro real é razão social em 60% dos casos e traz
+    CPF em 10% — exibir o valor cru faz a Nath cumprimentar o seller com
+    "Oi, SHOPTENNIS COMERCIO DE ARTIGOS ESPORTIVOS LTDA!" ou com o CPF dele.
+    """
+    limpo = (valor or "").strip()
+    if not limpo:
+        return None
+    if contem_documento_fiscal(limpo):
+        return None
+    if _marcadores(limpo) & _MARCADORES_RAZAO_SOCIAL:
+        return None
+    # "S/A" e "S.A." não sobrevivem como palavra: o extrator separa em "s" e
+    # "a", e "a" é artigo. O padrão cobre a grafia pontuada diretamente.
+    if re.search(r"\bs\s*[/.]\s*a\b", limpo, re.IGNORECASE):
+        return None
+    return limpo
+
+
+def formatar_caixa_amigavel(texto: str | None) -> str:
+    """Title Case preservando siglas curtas e tokens com dígito.
+
+    ``ATIVA ESPORTES`` vira ``Ativa Esportes``; ``JK SHOES IMPORTADOS`` mantém
+    ``JK``; ``10K SPORTS`` mantém ``10K``. Nome já em caixa mista é devolvido
+    como está — o cadastro tem marcas grafadas assim de propósito.
+    """
+    limpo = (texto or "").strip()
+    if not limpo:
+        return limpo
+    if not limpo.isupper():
+        return limpo
+
+    palavras: list[str] = []
+    for indice, palavra in enumerate(limpo.split()):
+        nucleo = palavra.lower()
+        # "J A CAMISARIA": o "A" é inicial, não preposição. Só rebaixa o
+        # conectivo quando ele não está cercado de iniciais.
+        inicial_anterior = indice > 0 and len(limpo.split()[indice - 1]) <= _TAMANHO_MAXIMO_SIGLA
+        if indice > 0 and nucleo in _CONECTIVOS and not inicial_anterior:
+            palavras.append(nucleo)
+        elif len(palavra) <= _TAMANHO_MAXIMO_SIGLA or any(c.isdigit() for c in palavra):
+            palavras.append(palavra)
+        else:
+            palavras.append(palavra[:1] + palavra[1:].lower())
+    return " ".join(palavras)
+
 
 def nome_exibicao(seller) -> str:
-    """Nome da loja para exibição: fantasia, depois seller, nunca o id.
+    """Nome da loja para exibição: marca do fantasia, depois marca do seller.
+
+    Prefere o nome fantasia quando ele é nome de marca, e recai no nome do
+    seller caso contrário (change 017, design D3). O guardrail de documento
+    vale para o **resultado**, não só para o fantasia: existe seller cujo
+    ``nome_seller`` é ``53444522 GABRIEL ORTIZ TOLLER``.
 
     O ``id_seller`` é identificador de leitura, não nome de loja: exibi-lo
     ("Olá, 10026!") soaria a vazamento de sistema, e o seller não se reconhece.
     """
     if seller is None:
         return NOME_NEUTRO
-    fantasia = getattr(seller, "nome_fantasia", None)
-    if fantasia and str(fantasia).strip():
-        return str(fantasia).strip()
-    nome = getattr(seller, "nome_seller", None)
-    if nome and str(nome).strip():
-        return str(nome).strip()
+
+    fantasia = nome_de_marca(getattr(seller, "nome_fantasia", None))
+    if fantasia:
+        return formatar_caixa_amigavel(fantasia)
+
+    nome = nome_de_marca(getattr(seller, "nome_seller", None))
+    if nome:
+        return formatar_caixa_amigavel(nome)
+
     return NOME_NEUTRO

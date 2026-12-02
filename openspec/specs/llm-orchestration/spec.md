@@ -672,8 +672,13 @@ agente de redação SHALL receber o contexto auditado do turno.
 ### Requirement: Persona Nath da Netshoes na redação consultiva
 
 A redação consultiva SHALL adotar a identidade da Nath da Netshoes: tom
-próximo, leve, esportivo e natural de WhatsApp, com cumprimento pelo nome
-fantasia da loja quando pertinente.
+próximo, leve, esportivo e natural de WhatsApp, com cumprimento pelo nome de
+marca da loja quando pertinente.
+
+A persona SHALL seguir as diretrizes de tom documentadas em
+`docs/TOM_NATH_NETSHOES.md`, que regem relacionamento, gramática, vocabulário e
+uso de emojis. As instruções de redação SHALL incorporar essas diretrizes, e a
+saída do modelo SHALL ser verificada contra o vocabulário proibido por elas.
 
 O ajuste de tom SHALL NOT afrouxar nenhuma regra já vigente: a Regra
 Antivaguidão (verbo no imperativo com número exato), as lentes comerciais
@@ -692,7 +697,7 @@ fallback.
 
 #### Scenario: Cumprimento pelo nome fantasia
 
-- **WHEN** o contexto traz o nome fantasia da loja
+- **WHEN** o contexto traz o nome de marca da loja
 - **THEN** a redação pode cumprimentar por ele
 - **AND** quando não traz, usa o nome do seller
 
@@ -707,6 +712,12 @@ fallback.
 - **THEN** ela é descartada
 - **AND** a resposta usa o fallback determinístico da intenção
 
+#### Scenario: Vocabulário proibido reprovado
+
+- **WHEN** a redação usa termo do vocabulário proibido das diretrizes de tom
+- **THEN** ela é descartada
+- **AND** a resposta usa o fallback determinístico da intenção
+
 ### Requirement: Redação de contato proativo com instrução própria
 
 A mensagem de contato proativo SHALL ser redigida por um agente próprio, com
@@ -714,12 +725,15 @@ instrução externa dedicada, contrato de saída estruturado e validação
 pós-modelo próprios.
 
 A instrução do contato proativo SHALL exigir: mensagem curta; abertura pelo
-nome fantasia; introdução de no máximo três gargalos com produto e impacto
-resumido; ausência do plano detalhado; e encerramento com pergunta de escolha.
+nome de marca da loja; introdução de no máximo três gargalos com produto e
+impacto resumido; ausência do plano detalhado; e encerramento com pergunta de
+escolha. Ela SHALL seguir as diretrizes de tom documentadas em
+`docs/TOM_NATH_NETSHOES.md`.
 
 A validação pós-modelo SHALL reprovar redação longa, sem gancho final, com
-termo interno ou com número fora do conjunto auditado do plano, substituindo-a
-pelo texto determinístico antes de o evento ser emitido.
+termo interno, com termo do vocabulário proibido de tom ou com número fora do
+conjunto auditado do plano, substituindo-a pelo texto determinístico antes de o
+evento ser emitido.
 
 #### Scenario: Instrução própria carregada do pacote
 
@@ -744,6 +758,12 @@ pelo texto determinístico antes de o evento ser emitido.
 - **WHEN** o provedor remoto falha durante a redação proativa
 - **THEN** a execução conclui com o texto determinístico no mesmo tom
 - **AND** o chamador recebe mensagem válida
+
+#### Scenario: Vocabulário proibido no contato proativo
+
+- **WHEN** a redação proativa contém termo do vocabulário proibido de tom
+- **THEN** ela é descartada
+- **AND** o texto determinístico é enviado
 
 ### Requirement: Sigilo das métricas internas da plataforma
 
@@ -934,3 +954,50 @@ financeiro.
 - **WHEN** a oportunidade não traz impacto financeiro
 - **THEN** a redação não estima ganho de receita
 - **AND** usa apenas os percentuais auditados dos sinais
+
+### Requirement: Tom da Nath verificado na auditoria
+
+A redação entregue ao seller SHALL ser verificada contra o vocabulário proibido
+das diretrizes de tom da Nath, além das verificações já vigentes de vazamento
+interno e de fronteira numérica.
+
+A verificação SHALL reprovar redação que contenha, em minúsculas: `infelizmente`,
+`poxa`, `sr.`, `sra.`, `senhor`, `senhora`, `vc`, `pq`, `mto`, `qto`, `bjo`,
+`vou estar`, `basta`, `pessoal`, `em breve`, `novamente`, `sugestão`,
+`conta comigo`, `se liga`, `beijão`, `abraço`.
+
+A correspondência SHALL ser sensível a caixa, casando apenas a forma minúscula,
+para não reprovar nome de produto que contenha o mesmo token em caixa alta.
+
+Redação reprovada SHALL ser substituída pelo texto determinístico antes de ser
+entregue ao seller.
+
+#### Scenario: Vocabulário proibido na redação
+
+- **WHEN** a redação contém termo do vocabulário proibido
+- **THEN** a redação é reprovada
+- **AND** o texto determinístico é entregue em seu lugar
+
+#### Scenario: Abreviação informal
+
+- **WHEN** a redação contém abreviação informal como `vc` ou `pq`
+- **THEN** a redação é reprovada
+- **AND** o texto determinístico é entregue em seu lugar
+
+#### Scenario: Tratamento formal indevido
+
+- **WHEN** a redação trata o seller por `Sr.` ou `Sra.`
+- **THEN** a redação é reprovada
+- **AND** o texto determinístico é entregue em seu lugar
+
+#### Scenario: Token em caixa alta dentro de nome de produto
+
+- **WHEN** a redação cita nome de produto auditado que contém `Pq` ou `VC` em caixa alta
+- **THEN** a verificação de tom não reprova a redação
+- **AND** o nome do produto é preservado
+
+#### Scenario: Redação em conformidade
+
+- **WHEN** a redação não contém termo do vocabulário proibido
+- **THEN** a verificação de tom aprova
+- **AND** as demais verificações seguem normalmente

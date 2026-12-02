@@ -79,8 +79,26 @@ _TOLERANCIA_ABSOLUTA = 0.01
 _TOLERANCIA_RELATIVA = 1e-4
 
 
+#: Separador de milhar no meio do token, sem parte decimal: ``1.429`` e
+#: ``1,429`` são mil quatrocentos e vinte e nove, não 1,429.
+#:
+#: A parte inteira não pode ser ``0``: ``0.125`` é fração de percentual que o
+#: contexto entrega assim mesmo, e lê-la como 125 inverteria o valor.
+_PADRAO_MILHAR_PURO = re.compile(r"^(?!0[.,])\d{1,3}(?:([.,])\d{3})+$")
+
+
 def _normalizar(token: str) -> float | None:
-    """Converte um token numérico em ``float``, tolerando os dois formatos."""
+    """Converte um token numérico em ``float``, tolerando os dois formatos.
+
+    ``1.429`` é ambíguo isolado — pode ser milhar pt-BR ou decimal en-US. O
+    desempate usa o contexto do domínio: os números desta redação são receita,
+    unidades, preço e percentual em pt-BR, onde ponto seguido de exatamente três
+    dígitos é milhar. Sem essa regra, "1.429 unidades" era lido como ``1.429``
+    e reprovava a redação por número fora do auditado (change 017).
+
+    ``1.234.567`` não casava em nenhum ramo do padrão e era descartado em
+    silêncio — o pior caso, porque número inventado passava sem ser visto.
+    """
     texto = token.strip()
     if not texto:
         return None
@@ -91,6 +109,11 @@ def _normalizar(token: str) -> float | None:
             texto = texto.replace(".", "").replace(",", ".")
         else:
             texto = texto.replace(",", "")
+    # Milhar puro vem antes do ramo da vírgula: ``1,429`` tem os três dígitos
+    # depois do separador e é milhar pt-BR. Sem esta ordem, o ramo da vírgula o
+    # convertia em ``1.429`` decimal — o mesmo defeito que a regra corrige.
+    elif _PADRAO_MILHAR_PURO.match(texto):
+        texto = texto.replace(".", "").replace(",", "")
     elif "," in texto:
         texto = texto.replace(",", ".")
 
@@ -276,3 +299,74 @@ def validar_numeros_da_redacao(
         if not _permitido(numero, auditados)
     )
     return (not inventados, inventados)
+
+
+#: Vocabulário proibido das diretrizes de tom da Nath (change 017).
+#:
+#: Duas famílias, com regras de correspondência diferentes, porque o risco de
+#: falso positivo é diferente:
+#:
+#: - **abreviações curtas** (``vc``, ``pq``, ``mto``, ``qto``, ``bjo``) casam
+#:   apenas em minúsculas. ``Pq`` e ``VC`` são tokens de nomes de produto
+#:   auditados do catálogo real (``Camiseta Guess Triangulo Pq Preto``, ``Boné
+#:   Rip Curl Wave Icon VC SB Cap Navy``); reprovar por eles derrubaria redação
+#:   correta. Quem digita informalmente escreve ``pq``, ``vc``.
+#: - **palavras e expressões** (``infelizmente``, ``Sr.``, ``Basta``) casam em
+#:   qualquer caixa. Elas aparecem no começo da frase, capitalizadas, e exigir
+#:   minúscula deixaria passar exatamente o caso mais comum. Nenhuma delas é
+#:   nome de produto.
+#:
+#: ``verificar`` e ``checar`` ficam de fora, embora o guia os desaconselhe: são
+#: verbos correntes em português, e barrá-los reprovaria redação legítima com
+#: frequência. O guia orienta; o validador barra só o inequívoco.
+ABREVIACOES_FORA_DE_TOM: tuple[str, ...] = ("vc", "pq", "mto", "qto", "bjo")
+
+PALAVRAS_FORA_DE_TOM: tuple[str, ...] = (
+    "infelizmente",
+    "poxa",
+    "sr.",
+    "sra.",
+    "senhor",
+    "senhora",
+    "vou estar",
+    "basta",
+    "pessoal",
+    "em breve",
+    "novamente",
+    "sugestão",
+    "conta comigo",
+    "se liga",
+    "beijão",
+    "abraço",
+)
+
+#: Lista completa, na ordem em que os termos são reportados.
+TERMOS_FORA_DE_TOM: tuple[str, ...] = ABREVIACOES_FORA_DE_TOM + PALAVRAS_FORA_DE_TOM
+
+#: O limite de palavra é obrigatório: sem ele ``vc`` casaria dentro de "avc" e
+#: ``se liga`` dentro de "else liga".
+_PADROES_FORA_DE_TOM: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (
+        termo,
+        re.compile(
+            rf"(?<![0-9a-zà-ÿ]){re.escape(termo)}(?![0-9a-zà-ÿ])",
+            re.IGNORECASE if termo in PALAVRAS_FORA_DE_TOM else 0,
+        ),
+    )
+    for termo in TERMOS_FORA_DE_TOM
+)
+
+
+def termos_fora_de_tom(texto: str) -> tuple[str, ...]:
+    """Termos do vocabulário proibido presentes no texto, na ordem da lista."""
+    return tuple(termo for termo, padrao in _PADROES_FORA_DE_TOM if padrao.search(texto or ""))
+
+
+def validar_tom_da_redacao(texto: str) -> tuple[bool, tuple[str, ...]]:
+    """Reprova redação fora das diretrizes de tom da Nath (design D6 da 017).
+
+    Devolve ``(valido, termos)``. Instrução de prompt não é verificável;
+    comparação de vocabulário é.
+    """
+    encontrados = termos_fora_de_tom(texto)
+    return (not encontrados, encontrados)

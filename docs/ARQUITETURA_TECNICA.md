@@ -214,10 +214,26 @@ dados. A redação passa pelo mesmo `after_model_callback` do turno reativo.
 que já foi feito. Reler poderia trazer números diferentes dos que a mensagem
 proativa citou, e a conversa contradiria a si mesma.
 
-**`nome_fantasia`.** `SellerMaster` passou a expor o campo como opcional: a
-tabela `seller_master` real tem 9 colunas e não inclui `nome_fantasia`. A
-exibição usa `nome_exibicao()` (`apresentacao.py`): fantasia → nome do seller →
-"sua loja"; nunca o `id_seller`.
+**`nome_fantasia` (change 017).** A `seller_master_V1` **tem** a coluna, e o
+conteúdo dela não é o nome da loja: 2.435 dos 4.060 valores são razão social
+(`... LTDA`, `EIRELI`, `ME`) e 794 carregam documento fiscal — 408 em sequência
+contígua e 379 mascarados (`65.188.028 Diogo Coelho da Cruz`). O nome de marca
+está em `nome_seller`.
+
+A exibição usa `nome_exibicao()` (`apresentacao.py`): nome fantasia **quando ele
+é nome de marca** → nome do seller → `"sua loja"`; nunca o `id_seller`. A
+aceitação rejeita documento (8+ dígitos, contados sobre a projeção só de
+dígitos, para pegar o mascarado) e marcador societário (`LTDA`, `EIRELI`, `ME`,
+`EPP`, `S/A`, `COMERCIO`, `INDUSTRIA`...). O guardrail de documento vale para o
+**resultado**: existe seller cujo `nome_seller` é `53444522 GABRIEL ORTIZ
+TOLLER`, e ele cai no tratamento neutro.
+
+Nome todo em caixa alta é apresentado em caixa amigável (`ATIVA ESPORTES` →
+`Ativa Esportes`), preservando siglas de até 2 letras (`JK`) e tokens com dígito
+(`10K`), e rebaixando conectivos (`Jessica de Almeida Morais`).
+
+Resultado medido sobre os 4.060 sellers reais: **zero** nomes exibidos com
+documento, **zero** com razão social, 156 no tratamento neutro.
 
 ### 2.4 Janela temporal
 
@@ -254,7 +270,7 @@ Cada porta tem dois modos: um local/determinístico e um real.
 - `mock` — `CsvMockSellerAdapter` lê `MOCK_DATA_PATH` e `MOCK_SELLER_MASTER_PATH`
   (default `tests/fixtures/`), sem rede.
 - `bigquery` (default) — `BigQuerySellerAdapter` consulta
-  `{project}.{dataset}.seller_sku_sales` e `...seller_master` com
+  `{project}.{dataset}.seller_sku_sales_V1` e `...seller_master_V1` com
   `SELECT *` parametrizado por `id_seller` e janela inclusiva.
 
 **`LLM_BACKEND`**
@@ -293,12 +309,20 @@ que traz só `X-Sessao`, sem ampliar acesso.
 ### 4.1 Esquema de origem
 
 Duas tabelas no BigQuery (`BQ_DATASET`, default
-`netshoes_marketplace_copiloto`), com os mesmos nomes de coluna das fixtures:
+`netshoes_marketplace_copiloto`). Desde a change 017 a origem são as tabelas
+**`_V1`**, publicadas: 4.060 sellers e 107.159 linhas de performance, contra os
+5 sellers e 1.050 linhas do conjunto de protótipo.
 
-- **`seller_master`** (9 colunas): `id_seller`, `nome_seller`, `nota_reputacao`,
-  `contato_nome`, `contato_telefone`, `contato_email`, `rentabilidade`,
-  `taxa_conversao`, `percentual_de_comissao`.
-- **`seller_sku_sales`** (36 colunas, grão `data + id_seller + sku_filho`):
+- **`seller_master_V1`** (10 colunas): as 9 de antes mais `nome_fantasia`.
+  `nota_reputacao` é 1,0–5,0; `rentabilidade`, `taxa_conversao` e
+  `percentual_de_comissao` vêm em **pontos percentuais** e são normalizados na
+  leitura.
+- **`seller_sku_sales_V1`** (36 colunas, grão `data + id_seller + sku_filho`).
+  Difere da tabela antiga em três pontos, todos tratados no mapeamento:
+  `prazo_medio_envio` → **`prazo_medio_de_envio`**; `taxa_conversao` →
+  **`taxa_de_conversao`**; e as colunas percentuais (`percentual_de_comissao`,
+  `rentabilidade`, `taxa_de_conversao`, `buybox_win_rate`) em **pontos**, não
+  em fração. Colunas:
   identificação (`sku_pai`, `sku_filho`, `nome_produto`, `categoria_do_produto`,
   `categoria_curva`), estoque e giro (`vmd`, `estoque`, `cobertura`), receita e
   margem (`unidades_vendidas`, `receita_captada`, `receita_faturada`,
@@ -475,6 +499,40 @@ SKU**, não da loja: usar o agregado atribuiria a um item o movimento de outro.
 `resolver_ocasiao` faz a ocasião **informada** vencer a inferida — é o que
 permite ao operador do simulador testar Black Friday em junho.
 
+### 4.11 Unidade percentual na leitura (change 017)
+
+O domínio trabalha com percentual em **fração** (`0.2377` = 23,77%): é a unidade
+que `PISO_RENTABILIDADE = 0.05`, `BUYBOX_WIN_RATE_MINIMO = 0.50`,
+`TAXA_CANCELAMENTO_LIMITE = 0.15` e `delta_percentual` esperam. A
+`seller_sku_sales_V1` entrega essas colunas em **pontos**.
+
+A conversão acontece na leitura, em `converter_registro`
+(`adapters/schema_mapping.py`), declarada por coluna em
+`EntradaMapeamento.escala` e nunca inferida do valor:
+
+```
+COLUNAS_PERCENTUAIS = {percentual_de_comissao, rentabilidade,
+                       taxa_conversao, buybox_win_rate}
+ESCALA_PONTOS_PARA_FRACAO = 0.01
+```
+
+**Por que não heurística.** "Se o valor for maior que 1, divide por 100" não
+distingue 100% (fração `1.0`) de 1% em pontos, e adivinhar escala é o mesmo erro
+que a 014 proíbe para `0`/`NULL`.
+
+**O que a escala errada custava, medido.** Com a comissão em pontos
+(`23.77` em vez de `0.2377`), `custo_unitario_implicito` fica negativo,
+`calcular_preco_piso` devolve `0.0` e o guardrail de rentabilidade passa a
+aprovar qualquer redução: dos 21 SKUs elegíveis do seller `7863`, **21 aprovados
+e 20 com rentabilidade projetada acima de 100%**. O mesmo erro lê
+`buybox_win_rate = 7.14` como "714% de vitória", e o gargalo logístico — que
+depende de `buybox_win_rate < 0.50` — deixa de disparar em 106.976 das 107.159
+linhas.
+
+A regra de `0`/`NULL` da 014 é preservada: a escala é aplicada **antes** da
+decisão de zero-como-ausência, de modo que a coluna já está na unidade do
+domínio quando a regra decide se o zero é medição.
+
 ---
 
 ## 5. Engenharia de prompts e guardrails de auditoria
@@ -503,11 +561,11 @@ Os `.txt` viajam no pacote porque estão declarados em `artifacts` no
 `pyproject.toml`, junto com os templates — a declaração vence a exclusão por
 regra de VCS, e há teste de wheel provando isso.
 
-### 5.2 Persona e regra antivaguidão
+### 5.2 Persona, tom e regra antivaguidão
 
 `kam_consultative_instructions.txt` define a **Nath da Netshoes** (change
 013): próxima, leve, esportiva, natural de WhatsApp, que cumprimenta a loja
-pelo nome fantasia. A **regra antivaguidão** continua inegociável — proíbe
+pelo nome de marca. A **regra antivaguidão** continua inegociável — proíbe
 "poderia analisar", "recomenda-se avaliar", "seria interessante", "talvez" etc.
 e exige comando comercial embasado nos números do contexto. O tom muda; o
 rigor não: as seções de lentes, formatos e regras invioláveis (caixa preta,
@@ -523,6 +581,27 @@ gargalos. A auditoria dessa mensagem é própria (`auditar_contato_proativo` em
 `agents/adk_outreach.py`): além de caixa preta e números, ela reprova texto
 longo e texto sem pergunta final, substituindo pelo fallback determinístico do
 plano.
+
+**Diretrizes de tom (change 017).** O estilo da Nath é documentado em
+`docs/TOM_NATH_NETSHOES.md` — relacionamento, gramática, tabela usar/evitar,
+emojis e os limites que o tom não fura. Os dois prompts citam o guia e listam o
+vocabulário proibido; o guia é a fonte, o prompt é a aplicação.
+
+A verificação automática (`validar_tom_da_redacao` em
+`adapters/llm_validation.py`) roda nos dois caminhos de redação, depois do
+vazamento e antes dos números, e reprova a redação — o fallback determinístico
+assume. Duas famílias, com regras de correspondência diferentes:
+
+- **abreviações** (`vc`, `pq`, `mto`, `qto`, `bjo`) casam só em minúsculas.
+  `Pq` e `VC` são tokens de nomes de produto auditados do catálogo real
+  (`Camiseta Guess Triangulo Pq Preto`), e reprovar por eles derrubaria redação
+  correta.
+- **palavras e expressões** (`infelizmente`, `Sr.`, `Basta`, `vou estar`) casam
+  em qualquer caixa: aparecem capitalizadas no começo da frase, e exigir
+  minúscula deixaria passar o caso mais comum.
+
+`verificar` e `checar` ficam fora do bloqueio, embora o guia os desaconselhe:
+são verbos correntes, e barrá-los reprovaria redação legítima com frequência.
 
 ### 5.3 Lentes comerciais silenciosas
 
@@ -723,7 +802,11 @@ resposta 500.
 `GET /simulador` serve `src/kam_agent/templates/whatsapp_simulator.html`, uma
 página autocontida que chama `POST /chat` com `X-Seller-Id` e `X-Sessao`,
 guarda o `sessao_id` e mostra o card quando há `card_png_base64`. Os presets de
-seller na página são `10024`, `10026`, `11562`, `14861` e `30844`.
+seller na página são `10024`, `7863`, `1202`, `14272` e `17036` — desde a
+change 017 apontam para lojas com volume real na `seller_sku_sales_V1` (1.960,
+1.518, 1.385 e 1.470 SKUs). `11562` e `14861` saíram por não terem nenhuma
+linha na tabela publicada, e `10024` ficou por ser o seller canônico dos testes
+de integração e da documentação.
 
 Desde a change 013 há o botão **"Contato proativo"**, ao lado de "Nova
 conversa": ele limpa a sessão, chama `POST /outreach` com o seller selecionado,
@@ -769,7 +852,7 @@ validados de forma fechada.
 | `MEMORY_BACKEND` | `memory` (default) \| `firestore` | armazenamento de sessão |
 | `GCP_PROJECT_ID` | `pdia0024` (alias `BQ_PROJECT_ID`) | projeto do BigQuery |
 | `BQ_DATASET` | `netshoes_marketplace_copiloto` | dataset |
-| `BQ_TABLE_MASTER` / `BQ_TABLE_SALES` | `seller_master` / `seller_sku_sales` | tabelas |
+| `BQ_TABLE_MASTER` / `BQ_TABLE_SALES` | `seller_master_V1` / `seller_sku_sales_V1` | tabelas |
 | `BQ_LOCATION` | `US` | localização do BigQuery |
 | `GOOGLE_CLOUD_PROJECT` | `pdia0024` | projeto do Vertex AI |
 | `GCP_LOCATION` | `us-central1` | região do Vertex AI |

@@ -40,6 +40,7 @@ from kam_agent.adapters.adk_llm import (
 from kam_agent.adapters.llm_validation import (
     validar_numeros_da_redacao,
     validar_sem_vazamento,
+    validar_tom_da_redacao,
 )
 from kam_agent.agents.adk_tools import construir_tools
 from kam_agent.agents.contexto import (
@@ -332,6 +333,16 @@ def auditar_redacao(ctx: Any, resposta: LlmResponse) -> LlmResponse | None:
         logger.warning(
             "Redação expôs termo interno %s; usando fallback da intenção (correlation_id=%s)",
             termos,
+            estado.get("correlation_id"),
+        )
+        return _substituir(fallback)
+
+    tom_valido, fora_de_tom = validar_tom_da_redacao(texto)
+    if not tom_valido:
+        logger.warning(
+            "Redação fora das diretrizes de tom %s; usando fallback da intenção "
+            "(correlation_id=%s)",
+            fora_de_tom,
             estado.get("correlation_id"),
         )
         return _substituir(fallback)

@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from kam_agent.adapters.llm_validation import (
     validar_numeros_da_redacao,
     validar_sem_vazamento,
+    validar_tom_da_redacao,
 )
 from kam_agent.agents.contexto import ContextoRedacao, RedacaoResposta
 from kam_agent.agents.proativo import (
@@ -185,6 +186,15 @@ def auditar_contato_proativo(ctx: Any, resposta: LlmResponse) -> LlmResponse | N
         logger.warning(
             "Redação proativa expôs termo interno %s; usando fallback (correlation_id=%s)",
             termos,
+            estado.get("correlation_id"),
+        )
+        return _substituir(fallback)
+
+    tom_valido, fora_de_tom = validar_tom_da_redacao(texto)
+    if not tom_valido:
+        logger.warning(
+            "Redação proativa fora das diretrizes de tom %s; usando fallback (correlation_id=%s)",
+            fora_de_tom,
             estado.get("correlation_id"),
         )
         return _substituir(fallback)
